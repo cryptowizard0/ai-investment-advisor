@@ -10,7 +10,7 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 输出目录：`./output/monitor/`，每次产出两份（文件已存在则加 `(1)` 后缀，不覆盖）：
 
 - 完整报告：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.md`（LABEL 如 SOX）
-- HTML 速览页：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.html`；同一轮分析多个指数时合并为一页 `monitor-nhnl-bottom-{LABEL1}-{LABEL2}-{YYYY-MM-DD}.html`。速览页只放结论、图表与触发器，每个指数都有"查看完整报告"链接指回 md
+- HTML 速览页：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.html`，与 md 同名同目录，**一份报告一页**（同一轮跑多个指数也各出各的）。速览页只放结论、图表与触发器，右上角"查看完整报告"链接指回 md
 
 ## 核心口径（不可混用）
 
@@ -75,7 +75,7 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
 
 ### 5. 生成 HTML 速览页
 
-md 定稿后运行（多个指数就重复 `--report`/`--breadth`，顺序一一对应）：
+md 定稿后，每份报告各运行一次（默认输出到 md 同名 `.html`）：
 
 ```bash
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py \
@@ -103,6 +103,6 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py \
 ## Resources
 
 - `scripts/build_nhnl.py`：宽度计算、阈值换算、状态机、指数层读数（支持离线数据）。
-- `scripts/render_html.py`：从定稿 md + 日度宽度 CSV 生成带图表的 HTML 速览页（可多指数合并）。
+- `scripts/render_html.py`：从定稿 md + 日度宽度 CSV 生成带图表的 HTML 速览页（一份报告一页）。
 - `references/methodology.md`：书中方法逐条量化、阈值换算推导、SOX 历史命中验证、边界条件。
 - `assets/report-template.md`：监控报告骨架。

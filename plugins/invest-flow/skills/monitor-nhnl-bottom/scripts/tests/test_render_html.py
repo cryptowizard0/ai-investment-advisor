@@ -118,9 +118,9 @@ class RenderTests(unittest.TestCase):
             again = rh.run(["--report", str(report), "--breadth", str(csv)])
             self.assertEqual(again.name, "monitor-nhnl-bottom-TEST-2026-12-21(1).html")
 
-    def test_report_and_breadth_counts_must_match(self) -> None:
+    def test_breadth_csv_is_required(self) -> None:
         with self.assertRaises(SystemExit):
-            rh.run(["--report", "a.md", "--report", "b.md", "--breadth", "a.csv"])
+            rh.run(["--report", "a.md"])
 
 
 if __name__ == "__main__":

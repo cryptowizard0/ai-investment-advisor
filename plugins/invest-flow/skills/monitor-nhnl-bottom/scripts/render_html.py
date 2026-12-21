@@ -3,9 +3,8 @@
 
 Reads finished Markdown reports (plain-language takeaways, state verdict,
 two-sided triggers) plus the daily breadth CSV that build_nhnl.py writes with
---cache-dir, and emits one self-contained HTML page (inline SVG charts, no
-network assets) that links back to each full Markdown report. Several
-report/CSV pairs can share one page, e.g. SOX and NDX side by side.
+--cache-dir, and emits one self-contained HTML page per report (inline SVG
+charts, no network assets) that links back to the full Markdown report.
 """
 from __future__ import annotations
 
@@ -15,7 +14,6 @@ import json
 import os
 import re
 import sys
-from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
@@ -59,7 +57,6 @@ IMPULSE_TEXT = {"red": "红灯 · 禁买", "green": "绿灯 · 禁空", "blue": 
 IMPULSE_NOTE = {"red": "战略上不买入", "green": "下跌冲量消失，允许按计划买",
                 "blue": "禁买已解除，但还没给买入许可"}
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])(P[0-6]|PX|NEUTRAL)(?![A-Za-z0-9])")
-REPORT_NAME_RE = re.compile(r"monitor-nhnl-bottom-(?P<label>.+?)-(?P<date>\d{4}-\d{2}-\d{2})")
 
 
 # ---------------------------------------------------------------- parsing
@@ -441,7 +438,7 @@ def render_panel(panel: dict, md_href: str, slug: str) -> str:
 <section class="panel" id="{slug}">
   <header class="panel-head">
     <div>
-      <h2>{esc(panel["name"])}</h2>
+      <h1>{esc(panel["name"])}</h1>
       <p class="meta">分析 {esc(panel["analysis_date"])} · 数据截至 {esc(panel["data_date"] or panel["csv_last"])}</p>
     </div>
     <a class="md-link" href="{md_href}">{icon("doc")}查看完整报告</a>
@@ -484,14 +481,10 @@ CSS = """
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:28px 20px 48px}
-.page-head h1{font-size:24px;margin:0 0 4px}.page-head p{margin:0;color:var(--muted)}
-.overview{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 8px;padding:0;list-style:none}
-.overview a{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--surface);
-border:1px solid var(--line);color:var(--text);text-decoration:none}
-.overview .critical{color:var(--crit-ink)}.overview .warning{color:var(--warn-ink)}.overview .good{color:var(--good-ink)}.overview .neutral{color:var(--muted)}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px;margin-top:22px}
+.eyebrow{margin:0;color:var(--muted);font-size:13px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px;margin-top:12px}
 .panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-.panel-head h2{margin:0;font-size:20px}.meta{margin:2px 0 0;color:var(--muted);font-size:13px}
+.panel-head h1{margin:0;font-size:22px}.meta{margin:2px 0 0;color:var(--muted);font-size:13px}
 .md-link{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);
 color:var(--text);text-decoration:none;font-size:14px;white-space:nowrap}.md-link:hover{border-color:var(--pos);color:var(--pos)}
 .icon{flex:none;vertical-align:-3px}
@@ -580,28 +573,18 @@ document.querySelectorAll('.hit').forEach(el => {
 """
 
 
-def render_page(panels: list[tuple[dict, str]]) -> str:
-    sections, data, overview = [], {}, []
-    for i, (panel, md_href) in enumerate(panels):
-        slug = f"p{i}"
-        sections.append(render_panel(panel, md_href, slug))
-        data[slug] = chart_data(panel)
-        status = STATE_STATUS.get(panel["state"], "neutral")
-        overview.append(f'<li><a class="{status}" href="#{slug}">{icon(STATE_ICON[status])}'
-                        f'<span>{esc(panel["name"])}</span><b>{panel["state"]} {STATE_SHORT[panel["state"]]}</b></a></li>')
-    dates = sorted({p["analysis_date"] for p, _ in panels if p["analysis_date"]})
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+def render_page(panel: dict, md_href: str) -> str:
+    slug = "p0"
+    payload = json.dumps({slug: chart_data(panel)}, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NH-NL 宽度状态速览 {esc(" / ".join(dates))}</title>
+<title>{esc(panel["name"])} NH-NL 宽度速览 {esc(panel["analysis_date"])}</title>
 <style>{CSS}</style></head>
 <body><main>
-<header class="page-head"><h1>NH-NL 宽度状态速览</h1>
-<p>数人头看底部：每周有多少成分股创一年新高、多少创一年新低。分析日期 {esc("、".join(dates))}</p></header>
-<ul class="overview">{"".join(overview)}</ul>
-{"".join(sections)}
-<footer>口径：252 日新高/新低，周线 = 日值 5 日滚动求和；阈值按样本数等比换算，为操作化取值。细节、人工复核与历史回顾见各完整报告。<br>
+<p class="eyebrow">NH-NL 宽度状态速览 · 数人头看底部：每周有多少成分股创一年新高、多少创一年新低</p>
+{render_panel(panel, md_href, slug)}
+<footer>口径：252 日新高/新低，周线 = 日值 5 日滚动求和；阈值按样本数等比换算，为操作化取值。细节、人工复核与历史回顾见完整报告。<br>
 本报告为公开数据的宽度统计与状态判读，不构成投资建议。</footer>
 </main><div id="tip" role="tooltip"></div>
 <script type="application/json" id="nhnl-data">{payload}</script>
@@ -622,41 +605,23 @@ def unique_path(path: Path) -> Path:
         n += 1
 
 
-def default_output(reports: list[Path]) -> Path:
-    labels, dates = [], []
-    for report in reports:
-        match = REPORT_NAME_RE.search(report.stem)
-        labels.append(match.group("label") if match else report.stem)
-        if match:
-            dates.append(match.group("date"))
-    stamp = max(dates) if dates else date.today().isoformat()
-    return reports[0].parent / f"monitor-nhnl-bottom-{'-'.join(labels)}-{stamp}.html"
-
-
 def run(argv: list[str]) -> Path:
     parser = argparse.ArgumentParser(
-        description="Render a concise HTML dashboard (charts + takeaways + Markdown links) "
-                    "from finished NH-NL reports and build_nhnl.py breadth CSVs.")
-    parser.add_argument("--report", action="append", required=True,
-                        help="finished Markdown report; repeat for several indexes")
-    parser.add_argument("--breadth", action="append", required=True,
-                        help="nhnl_daily_{LABEL}.csv from build_nhnl.py --cache-dir; same order as --report")
-    parser.add_argument("--output", help="HTML path (default: next to the first report, "
+        description="Render a concise HTML dashboard (charts + takeaways + Markdown link) "
+                    "from one finished NH-NL report and its build_nhnl.py breadth CSV.")
+    parser.add_argument("--report", required=True, help="finished Markdown report")
+    parser.add_argument("--breadth", required=True,
+                        help="nhnl_daily_{LABEL}.csv written by build_nhnl.py --cache-dir")
+    parser.add_argument("--output", help="HTML path (default: the report path with .html; "
                                          "existing files get a (1) suffix)")
     args = parser.parse_args(argv)
-    if len(args.report) != len(args.breadth):
-        parser.error("--report and --breadth must be given the same number of times")
 
-    reports = [Path(p) for p in args.report]
-    out = Path(args.output) if args.output else default_output(reports)
-    out = unique_path(out)
-    panels = []
-    for report, breadth in zip(reports, (Path(p) for p in args.breadth)):
-        panel = build_panel(report, breadth)
-        rel = os.path.relpath(report.resolve(), out.resolve().parent)
-        panels.append((panel, quote(rel.replace(os.sep, "/"))))
+    report = Path(args.report)
+    out = unique_path(Path(args.output) if args.output else report.with_suffix(".html"))
+    panel = build_panel(report, Path(args.breadth))
+    rel = os.path.relpath(report.resolve(), out.resolve().parent)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_page(panels), encoding="utf-8")
+    out.write_text(render_page(panel, quote(rel.replace(os.sep, "/"))), encoding="utf-8")
     return out
 
 

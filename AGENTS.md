@@ -90,7 +90,7 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 - `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py` - close-to-close threshold cycle detector for index bull/bear tables
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator
-- `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (multi-index, links back to the Markdown)
+- `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
 - `plugins/invest-flow/skills/output-report-index/scripts/serve_reports.py` - UTF-8 local report static server
@@ -229,7 +229,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-index-cycle-bull-{CODE}.md`
   - `output/monitor/monitor-index-cycle-bear-{CODE}.md`（文件名稳定，原地更新）
   - `output/monitor/monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.md`
-  - `output/monitor/monitor-nhnl-bottom-{LABEL}[-{LABEL2}]-{YYYY-MM-DD}.html`（HTML 速览页，链接回 md）
+  - `output/monitor/monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.html`（HTML 速览页，一份报告一页，链接回 md）
   - `output/monitor/monitor-gold-{analysis-type}-{date}.md`
   - `output/monitor/monitor-us-market-{YYYY-MM-DD}.md`
 - Report index: `output/index.md` and `output/index.html`
