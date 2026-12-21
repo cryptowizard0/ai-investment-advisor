@@ -217,6 +217,11 @@ class FailedRallyVoidTests(unittest.TestCase):
         self.assertEqual((current.kind, current.stage), ("bull", "confirmed"))
         self.assertIsNone(current.void_line)
 
+    def test_to_dict_includes_detection_params(self):
+        payload = detect(series(100, 60, 75), threshold=0.25, seed_kind="bear", guard_days=120).to_dict()
+
+        self.assertEqual(payload["params"], {"threshold": 0.25, "guard_days": 120})
+
 
 class SoxReferenceRegressionTests(unittest.TestCase):
     def test_matches_wind_reference_table_row_by_row(self):

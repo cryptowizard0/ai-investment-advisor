@@ -55,7 +55,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 
 - 作废规则要拿本轮牛市和前一轮熊市的起点比较，所以价格序列至少覆盖到上一轮熊市的起点；最稳妥的是全历史加 `--seed-kind auto`。`bull` / `bear` 表示 CSV 首行是已知谷底 / 峰值。
 - `--guard-days` 默认 180；`0` 关闭作废，回到纯 20% 口径（仅在用户要求旧口径时使用，并在报告里写明）。
-- 输出三部分：周期表（当前牛市待定时状态写"进行中（待定）"）、作废的反弹清单、当前状态（作废线、坐实线、坐实日、反向确认线）。`--format json` 的结构是 `{cycles, voided_rallies, current}`。
+- 输出三部分：周期表（当前牛市待定时状态写"进行中（待定）"）、作废的反弹清单、当前状态（作废线、坐实线、坐实日、反向确认线）。`--format json` 的结构是 `{params, cycles, voided_rallies, current}`，可直接喂给第 6 步 `render_cycle_html.py --cycles-json`。
 - 脚本只计算价格周期，不计算 P/E、原因或均值。
 - 复核原始极值价格和公式，不要只复制脚本输出。
 
@@ -103,11 +103,13 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py \
 ```bash
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py \
   --report output/monitor/monitor-index-cycle-bull-{CODE}.md \
+  --cycles-json cycles.json \
   --prices-file prices.csv \
   --pe-file pe.csv --pe-source "StockCheck SOX.GI 周度"
 ```
 
-- `--prices-file` 推荐传第 2 步的同一份 `date,close` 收盘 CSV：总图画真实周线并标出作废的反弹。不传时总图按表中幅度从最新收盘倒推峰谷点位（标 ≈），不画作废点。
+- `--cycles-json` 推荐传第 3 步 `calculate_cycles.py --format json` 的输出：直接读取结构化的当前位置、待定/坐实/作废/确认线、作废的反弹清单、精确峰谷收盘和 `threshold`/`guard_days` 参数，不再脆弱依赖 Markdown 正则；Markdown 只负责标题、白话速读和人工归因原因（不传时兼容旧流程从 md 抽取）。
+- `--prices-file` 推荐传第 2 步的同一份 `date,close` 收盘 CSV：总图画真实周线并标出作废的反弹。不传时优先使用 `--cycles-json` 的精确峰谷收盘（并标出作废点），都没有时再按表中幅度从最新收盘倒推峰谷点位（标 ≈）。
 - `--pe-file` 传第 4 步的同源 `date,pe` 序列：页面按数据日前最新观测重算"估值："那条（默认近 10 年窗口，与 `pe_decompose.py --percentile-years` 对齐；`--percentile-years 0` 用全序列；若全样本长于窗口则在展开细节里附带全样本中位数/分位），覆盖 md 里的同名条目。"天数："那条总是由周期表重算。没有 PE 序列时保留 md 里的"估值："条；md 也没有就显示"没有同源 PE TTM 序列"。
 
 - 页面自包含（内联 SVG 图表与样式，无外部资源），离线可开，跟随浅色/深色模式。

@@ -190,9 +190,15 @@ class CycleResult:
     cycles: list[Cycle]
     voided: list[VoidedRally]
     current: CurrentState | None
+    threshold: float = 0.20
+    guard_days: int = DEFAULT_GUARD_DAYS
 
     def to_dict(self) -> dict[str, object]:
         return {
+            "params": {
+                "threshold": self.threshold,
+                "guard_days": self.guard_days,
+            },
             "cycles": [cycle.to_dict() for cycle in self.cycles],
             "voided_rallies": [rally.to_dict() for rally in self.voided],
             "current": self.current.to_dict() if self.current else None,
@@ -339,7 +345,7 @@ def detect(
                 settle_date=None,
             )
     voided.sort(key=lambda rally: rally.start_date)
-    return CycleResult(cycles, voided, current)
+    return CycleResult(cycles, voided, current, threshold=threshold, guard_days=guard_days)
 
 
 def detect_cycles(
@@ -461,6 +467,8 @@ def main() -> None:
             [cycle for cycle in result.cycles if cycle.kind == args.kind],
             result.voided,
             result.current,
+            threshold=result.threshold,
+            guard_days=result.guard_days,
         )
     if args.format == "markdown":
         print(render_markdown(result))

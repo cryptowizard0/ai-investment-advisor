@@ -1,10 +1,13 @@
+import json
 import sys
-from datetime import timedelta
+import warnings
+from datetime import date, timedelta
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import calculate_cycles as cc  # noqa: E402
 import render_cycle_html as rh  # noqa: E402
 
 BULL = """# 测试指数（TST）历史牛市周期
@@ -297,6 +300,75 @@ class TakeawayTests(unittest.TestCase):
         )
         with self.assertWarns(UserWarning):
             self.assertIsNone(rh.parse_position(broken))
+
+
+class DecoupledCyclesJsonTests(unittest.TestCase):
+    def _sample_result(self, threshold: float = 0.20, guard_days: int = 180) -> dict:
+        # Bear 100 -> 60, failed rally 60 -> 76 (+26.7%), undercut to 50 (voids rally),
+        # then pending bull 50 -> 65 (+30%, still below 100 and < guard_days).
+        pts = [
+            cc.PricePoint(date(2025, 1, 2), 100.0),
+            cc.PricePoint(date(2025, 3, 3), 60.0),
+            cc.PricePoint(date(2025, 4, 2), 76.0),
+            cc.PricePoint(date(2025, 5, 2), 50.0),
+            cc.PricePoint(date(2025, 6, 2), 65.0),
+            cc.PricePoint(date(2025, 6, 10), 62.0),
+        ]
+        return cc.detect(pts, threshold=threshold, seed_kind="bear", guard_days=guard_days).to_dict()
+
+    def test_cycles_json_renders_narrative_only_markdown_without_regexes(self) -> None:
+        minimal_md = """# 测试指数（TST）历史牛市周期
+
+> **分析日期：2025-06-11**
+>
+> **结论：当前是待定牛市。**
+
+## 一分钟白话速读
+
+1. **反弹刚过阈值，仍在观察期。** 还没突破前高。
+"""
+        data = self._sample_result(threshold=0.25, guard_days=120)
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(minimal_md, encoding="utf-8")
+            cjson = Path(tmp) / "cycles.json"
+            cjson.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+            page = rh.run(["--report", str(bull), "--cycles-json", str(cjson)]).read_text(encoding="utf-8")
+
+        self.assertIn("牛市（待定）", page)
+        self.assertIn("作废线 50.00", page)
+        self.assertIn("坐实线 100.00", page)
+        self.assertIn("48.75", page)                                # 65 * (1 - 0.25)
+        self.assertIn("close-to-close 25%", page)
+        self.assertIn("120 天内失败的反弹作废", page)
+        self.assertIn("峰谷收盘点位来自周期 JSON", page)
+        self.assertIn('class="void-mark"', page)                    # voided rally plotted from JSON peak_close
+        self.assertIn("历次牛市", page)
+        self.assertIn("历次熊市", page)                              # synthesized from JSON without bear MD
+        self.assertIn('href="monitor-index-cycle-bull-TST.md"', page)
+        self.assertNotIn("monitor-index-cycle-bear-TST.md", page)   # no broken link to absent sibling MD
+
+    def test_cycles_json_keeps_curated_md_causes_and_skips_regex_warnings(self) -> None:
+        broken_pos_md = "\n".join(
+            "> **当前位置：自由发挥的句子。**" if line.startswith("> **当前位置") else line
+            for line in BULL.splitlines()
+        )
+        data = self._sample_result()
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(broken_pos_md, encoding="utf-8")
+            cjson = Path(tmp) / "cycles.json"
+            cjson.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                page = rh.run(["--report", str(bull), "--cycles-json", str(cjson)]).read_text(encoding="utf-8")
+
+        self.assertEqual(caught, [])                                # JSON bypasses fragile position regex
+        self.assertIn("AI 投入", page)                               # curated cause from MD table preserved
+        self.assertIn("作废线 50.00", page)                          # authoritative lines from JSON
+        self.assertIn("数据截至 2025-06-10", page)
 
 
 if __name__ == "__main__":
