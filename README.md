@@ -104,9 +104,9 @@ Recurring reads that work well as scheduled tasks.
 |---|---|---|---|
 | `monitor-us-market` | After every completed US trading session | Major after-hours events | Conclusion-first Chinese US market close report with a hard length budget, dynamic sector/theme ranking, and a new-dynamics radar. |
 | `monitor-ai-infrastructure` | Weekly | Material hyperscaler capex, architecture, order, or capacity changes | AI infrastructure sector scan whose handoff queue feeds `chain-alpha-industry-analysis` or `chain-alpha`. |
-| `monitor-index-cycle` | Lightweight check after each trading day | State change or scheduled review triggers a full report | Maintain index bull/bear cycle state using close-to-close reversal thresholds and stable reports. |
+| `monitor-index-cycle` | Lightweight check after each trading day | State change or scheduled review triggers a full report | Maintain index bull/bear cycle state using close-to-close reversal thresholds and stable reports; each report ships a chart-backed HTML page. |
 | `monitor-index-valuation` | Monthly | Index move of at least ±5%, constituent changes, or material earnings-caliber changes | Index valuation price-sensitivity table with single-caliber guardrails and cyclical-earnings distortion checks. |
-| `monitor-nhnl-bottom` | Weekly light check | Sharp drawdowns, capitulation-like sessions, or "is this the bottom?" questions | Elder-style NH-NL breadth state machine (capitulation, bullish divergence, bull confirmation) with universe-rescaled thresholds and two-sided trigger playbooks. |
+| `monitor-nhnl-bottom` | Weekly light check | Sharp drawdowns, capitulation-like sessions, or "is this the bottom?" questions | Elder-style NH-NL breadth state machine (capitulation, bullish divergence, bull confirmation) with universe-rescaled thresholds and two-sided trigger playbooks; ships a chart-backed HTML dashboard linking to the full report. |
 | `monitor-gold` | Weekly | FOMC, CPI, real-rate, geopolitical, or abnormal-price events | Gold trend, bubble-risk, and macro-driver analysis. |
 | `monitor-chain-alpha-delivery` | After quarterly earnings | Material order, capacity, customer, guidance, or competitive-structure changes | Revenue/profit-delivery tracking that feeds grade changes back into Chain Alpha and can retrigger `chain-alpha-position-plan`. |
 

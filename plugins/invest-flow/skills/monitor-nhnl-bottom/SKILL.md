@@ -7,7 +7,10 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 
 基于埃尔德《以交易为生 II：卖出的艺术》第 10 章"探索底部"（Groping for a Bottom）的宽度状态机：对一个指数/行业样本自算 250 日新高−新低（NH-NL），把书中面向全美股的绝对阈值等比换算到任意样本规模，输出"当前处于探底状态机哪个阶段"的可复核判定。既判大底（S1-S4），也报顶部预警（新高衰竭）。
 
-输出目录：`./output/monitor/`，命名：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.md`（LABEL 如 SOX；文件已存在则加 `(1)` 后缀，不覆盖）。
+输出目录：`./output/monitor/`，每次产出两份（文件已存在则加 `(1)` 后缀，不覆盖）：
+
+- 完整报告：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.md`（LABEL 如 SOX）
+- HTML 速览页：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.html`，与 md 同名同目录，**一份报告一页**（同一轮跑多个指数也各出各的）。速览页只放结论、图表与触发器，右上角"查看完整报告"链接指回 md
 
 ## 核心口径（不可混用）
 
@@ -52,6 +55,7 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
 - 需要至少 lookback+250 个交易日历史（默认 `--start 2021-01-01`）。
 - 离线复现/回测用 `--prices-file`（宽表收盘 CSV）+ `--index-file`。
 - `--as-of` 可截断到历史日期做事后验证。
+- `--cache-dir` 必传：它写出的 `nhnl_daily_{LABEL}.csv` 是第 5 步 HTML 速览页的图表数据源。
 
 ### 3. 人工复核（脚本不替你判断的部分）
 
@@ -64,8 +68,26 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
 
 - 从 `assets/report-template.md` 复制骨架，融合脚本输出与人工复核结论。
 - 必须包含：状态判定与理由、两侧触发器（恶化路径/修复路径的具体阈值与前哨个股）、历史命中回顾、口径与阈值换算说明。
+- 速览页直接从 md 抽取以下三节，格式要守住：
+  - `## 〇、一分钟白话速读`：编号条目，每条以**加粗的一句话结论**开头（≤30 字，是结论不是"红绿灯"这类话题标签），细节跟在后面；
+  - `## 一、状态判定：{CODE} — {状态名}`：人工复核推翻脚本时写成 `{脚本CODE}（名义）— 实质为 {CODE} …`。速览页默认取标题里第一个代码；只有出现"实质为 {CODE}"才按人工推翻处理（状态名里出现的代码，如 PX 的"P6/P0 判定期"，不算推翻）；
+  - `## 五、两侧触发器`：条目写成 `- **恶化路径**：…` / `- **修复路径**：…`（可加 `- **标签时钟**：…`），第一句即触发条件。
 
-### 5. 验证
+### 5. 生成 HTML 速览页
+
+md 定稿后，每份报告各运行一次（默认输出到 md 同名 `.html`）：
+
+```bash
+python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py \
+  --report output/monitor/monitor-nhnl-bottom-SOX-{YYYY-MM-DD}.md \
+  --breadth output/cache/market-data/nhnl-sox-{YYYYMMDD}/nhnl_daily_SOX.csv
+```
+
+- 页面自包含（内联 SVG 图表与样式，无外部资源），离线可开，自动跟随浅色/深色模式。
+- 内容：状态徽章（图标+代码+按规矩该做什么）、状态机位置条（人工改判时标出脚本名义状态）、四张指标卡（指数收盘与距 52 周高、本周新高/新低家次、周比率刻度条、周线 Impulse 红绿灯）、一分钟结论（标题常显，细节可展开）、近一年指数周收盘与周比率图（含投降线/确认线及折算家次，悬停看当周数据）、两侧触发器卡片、近 8 周数据表。
+- 生成后用浏览器打开看一眼：结论标题是否都是完整结论、图表有无标签重叠、md 链接能否打开。
+
+### 6. 验证
 
 - 抽查 2-3 个历史投降周：用 `--as-of` 重跑确认状态机在当时给出 P1。
 - 核对最新收盘价与数据源一致；周线表末行若为进行中一周需标注。
@@ -76,9 +98,11 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
 - 报告开头必须有**"一分钟白话速读"**：3-5 条大白话结论（数人头/红绿灯等比喻，不出现术语），读者只看这节就能明白状态与该做什么；技术细节放后面各节。
 - 必须包含：分析日期、数据截止日、样本与口径、阈值表（比率+折算家次）、状态判定、近 8 周宽度表、历史事件、指数层读数、人工复核结论、两侧触发器。
 - 免责声明：`本报告为公开数据的宽度统计与状态判读，不构成投资建议。`
+- 每次都要交付 HTML 速览页，并在回复里同时给出 md 与 html 的路径。
 
 ## Resources
 
 - `scripts/build_nhnl.py`：宽度计算、阈值换算、状态机、指数层读数（支持离线数据）。
+- `scripts/render_nhnl_html.py`：从定稿 md + 日度宽度 CSV 生成带图表的 HTML 速览页（一份报告一页）。
 - `references/methodology.md`：书中方法逐条量化、阈值换算推导、SOX 历史命中验证、边界条件。
 - `assets/report-template.md`：监控报告骨架。
