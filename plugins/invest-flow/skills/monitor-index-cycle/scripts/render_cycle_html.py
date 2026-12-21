@@ -21,7 +21,7 @@ import re
 import statistics
 import sys
 import warnings
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -32,6 +32,7 @@ POSITION_RE = re.compile(r"^>\s*\*\*当前位置[：:](.+?)\*\*\s*$", re.M)
 NUM = r"[\d,]+(?:\.\d+)?"
 THRESHOLD = 0.20
 DEFAULT_GUARD_DAYS = 180
+DEFAULT_PERCENTILE_YEARS = 10
 KIND_TEXT = {"bull": "牛市", "bear": "熊市"}
 
 
@@ -674,24 +675,45 @@ PE_MISSING = ("估值：没有同源 PE TTM 序列，给不出历史中位数位
               "生成页面时用 --pe-file 传入同一指数、同一口径的 PE TTM 序列（date,pe）即可补上这一条。")
 
 
-def pe_takeaway(pe: list | None, as_of: str, source: str | None) -> tuple[str, str] | None:
-    """Latest P/E TTM against the median of the whole same-source series (None without a series)."""
+def pe_takeaway(pe: list | None, as_of: str, source: str | None,
+                percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> tuple[str, str] | None:
+    """Latest P/E TTM against the trailing ``percentile_years`` median/percentile
+    (aligned with pe_decompose.py; ``percentile_years=0`` uses the full series)."""
     cutoff = _day(as_of) if as_of else None
-    points = [(d, v) for d, v in (pe or []) if cutoff is None or d <= cutoff]
+    all_points = sorted(
+        ((d, v) for d, v in (pe or []) if cutoff is None or d <= cutoff),
+        key=lambda item: item[0],
+    )
+    if not all_points:
+        return None
+    obs_day, latest = all_points[-1]
+    if percentile_years > 0:
+        window_start = obs_day - timedelta(days=round(percentile_years * 365.25))
+        points = [(d, v) for d, v in all_points if d >= window_start]
+    else:
+        points = all_points
     if len(points) < 20:
         return None
     values = [v for _, v in points]
-    obs_day, latest = points[-1]
     q1, med, q3 = statistics.quantiles(values, n=4)
     rank = sum(v < latest for v in values) / len(values) * 100
     start = points[0][0]
+    trimmed = percentile_years > 0 and len(points) < len(all_points)
+    window_label = f"{percentile_years} 年" if trimmed else f"{start.year} 年以来"
     if abs(latest / med - 1) <= 0.02:
-        where = f"接近 {start.year} 年以来中位数 {med:.1f} 倍"
+        where = f"接近 {window_label}中位数 {med:.1f} 倍"
     else:
-        where = f'{"低于" if latest < med else "高于"} {start.year} 年以来中位数 {med:.1f} 倍'
+        where = f'{"低于" if latest < med else "高于"} {window_label}中位数 {med:.1f} 倍'
     head = f"估值：PE TTM {latest:.1f} 倍，{where}（处于 {rank:.0f}% 分位）。"
+    full_note = ""
+    if trimmed:
+        all_values = [v for _, v in all_points]
+        full_med = statistics.median(all_values)
+        full_rank = sum(v < latest for v in all_values) / len(all_values) * 100
+        full_note = (f'全样本自 {all_points[0][0].isoformat()} 起中位数 {full_med:.1f} 倍'
+                     f'（{full_rank:.0f}% 分位）；')
     detail = (f'{source + "，" if source else ""}{start.isoformat()} 至 {obs_day.isoformat()} 共 {len(values)} 个观测，'
-              f'四分位区间 {q1:.1f}–{q3:.1f} 倍；最新观测 {obs_day.isoformat()}。PE 只作估值参考，不参与牛熊判定。')
+              f'四分位区间 {q1:.1f}–{q3:.1f} 倍；{full_note}最新观测 {obs_day.isoformat()}。PE 只作估值参考，不参与牛熊判定。')
     return head, detail
 
 
@@ -722,7 +744,8 @@ def _threshold_text(threshold: float) -> str:
 
 def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bear_href: str | None,
                 prices: list | None = None, pe: list | None = None, pe_source: str | None = None,
-                threshold: float = THRESHOLD, guard_days: int = DEFAULT_GUARD_DAYS) -> str:
+                threshold: float = THRESHOLD, guard_days: int = DEFAULT_GUARD_DAYS,
+                percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> str:
     base = bull or bear
     if base is None:
         raise ValueError("至少需要一份牛市或熊市报告")
@@ -751,7 +774,8 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
                           f"收盘触及即确认转向（close-to-close {thresh_text}）", "confirm"))
 
     computed = {}
-    pe_item = pe_takeaway(pe, (lead or base)["data_date"], pe_source)
+    pe_item = pe_takeaway(pe, (lead or base)["data_date"], pe_source,
+                          percentile_years=percentile_years)
     if pe_item:
         computed["估值"] = pe_item
     other = bear if lead is bull else bull
@@ -975,6 +999,9 @@ def run(argv: list[str]) -> Path:
                              "PE TTM vs historical-median takeaway")
     parser.add_argument("--pe-column", default="pe", help="P/E column in --pe-file (default: pe)")
     parser.add_argument("--pe-source", help="source label for the P/E series, e.g. 'StockCheck SOX.GI 周度'")
+    parser.add_argument("--percentile-years", type=int, default=DEFAULT_PERCENTILE_YEARS,
+                        help="trailing years for P/E median/percentile window, aligned with pe_decompose.py "
+                             "(default: 10; 0 = full series)")
     parser.add_argument("--threshold", type=float, default=THRESHOLD,
                         help="close-to-close reversal threshold used in the reports (default: 0.20)")
     parser.add_argument("--guard-days", type=int, default=DEFAULT_GUARD_DAYS,
@@ -1008,13 +1035,16 @@ def run(argv: list[str]) -> Path:
         raise ValueError("threshold must be between 0 and 1")
     if args.guard_days < 0:
         raise ValueError("guard-days must be zero or positive")
+    if args.percentile_years < 0:
+        raise ValueError("percentile-years must be zero or positive")
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render_page(bull, bear,
                                href(bull_md, out) if bull else None,
                                href(bear_md, out) if bear else None,
                                prices, pe, args.pe_source,
-                               threshold=args.threshold, guard_days=args.guard_days), encoding="utf-8")
+                               threshold=args.threshold, guard_days=args.guard_days,
+                               percentile_years=args.percentile_years), encoding="utf-8")
     return out
 
 

@@ -33,6 +33,7 @@ from calculate_cycles import (
 EARNINGS_BEAR_CUTOFF = -10.0  # implied TTM earnings fall beyond this -> 盈利杀
 RESET_PERCENTILE = 60.0  # trough P/E percentile at or below this -> 估值已重置
 DEFAULT_MAX_GAP_DAYS = 10
+DEFAULT_PERCENTILE_YEARS = 10
 
 
 @dataclass(frozen=True)
@@ -50,8 +51,11 @@ class PeSeries:
     def percentile(self, value: float, day: date, years: int) -> tuple[float, date] | None:
         """Share of observations in the ``years`` before ``day`` below ``value``,
         plus the first observation date actually used (later than the nominal
-        window start when the series is shorter)."""
-        lo = bisect.bisect_left(self.dates, day - timedelta(days=round(years * 365.25)))
+        window start when the series is shorter). ``years=0`` uses all prior
+        observations."""
+        lo = 0 if years <= 0 else bisect.bisect_left(
+            self.dates, day - timedelta(days=round(years * 365.25))
+        )
         hi = bisect.bisect_left(self.dates, day)
         window = self.values[lo:hi]
         if len(window) < 20:
@@ -286,11 +290,12 @@ def render_markdown(rows: list[dict[str, object]], cell: dict[str, object] | Non
     if any(row["start_pe_estimated"] or row["end_pe_estimated"] for row in rows):
         lines += ["", "`≈`：P/E 观测日早于拐点日，按“拐点收盘 ÷ 观测日隐含 TTM 盈利”估算，假设期间盈利不变。"]
     if cell:
+        window_label = f"{cell['percentile_years']} 年" if cell["percentile_years"] > 0 else "全样本"
         lines += [
             "",
             f"本轮牛市（{'待定' if cell['stage'] == 'pending' else '已坐实'}）的估值格：",
             f"- 低点 {cell['trough_date']} P/E {num(cell['trough_pe'], '.1f')}，"
-            f"{cell['percentile_years']} 年分位 {num(cell['trough_pe_percentile'], '.1f')}%"
+            f"{window_label}分位 {num(cell['trough_pe_percentile'], '.1f')}%"
             f"（样本自 {cell['percentile_window_start'] or '—'}）",
             f"- 前一轮熊市：P/E {num(cell['bear_pe_change_pct'], '+.1f')}%，"
             f"隐含 TTM 盈利 {num(cell['bear_earnings_change_pct'], '+.1f')}%",
@@ -316,13 +321,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--as-of", type=parse_date)
     parser.add_argument("--max-gap-days", type=int, default=DEFAULT_MAX_GAP_DAYS,
                         help="max days between a turning point and the P/E observation used")
-    parser.add_argument("--percentile-years", type=int, default=10)
+    parser.add_argument("--percentile-years", type=int, default=DEFAULT_PERCENTILE_YEARS,
+                        help="trailing years for P/E percentile window (default: 10; 0 = full history)")
     parser.add_argument("--format", choices=("json", "markdown"), default="markdown")
     return parser
 
 
 def run(argv: list[str] | None = None) -> str:
     args = build_parser().parse_args(argv)
+    if args.percentile_years < 0:
+        raise ValueError("percentile-years must be zero or positive")
     prices = load_prices(args.prices_file, as_of=args.as_of)
     pe = load_pe(args.pe_file, pe_column=args.pe_column, as_of=args.as_of)
     result = detect(prices, args.threshold, args.seed_kind, args.guard_days)

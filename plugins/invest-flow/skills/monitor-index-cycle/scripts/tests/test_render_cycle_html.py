@@ -219,6 +219,37 @@ class TakeawayTests(unittest.TestCase):
         self.assertIsNone(rh.pe_takeaway(self.PE, "2020-02-01", None))        # too few points by then
         self.assertIsNone(rh.pe_takeaway(None, "2026-07-29", None))
 
+    def test_pe_line_uses_trailing_ten_year_window_by_default_and_supports_full_series(self) -> None:
+        # 14+ years weekly: 2012-2016 low regime (15x), 2016-2026 higher regime (30x), latest 22x.
+        start = rh._day("2012-01-06")
+        long_pe = [
+            (start + timedelta(weeks=i), 15.0 if i < 220 else 30.0)
+            for i in range(758)
+        ] + [(start + timedelta(weeks=758), 22.0)]
+
+        head_10y, detail_10y = rh.pe_takeaway(long_pe, "2026-07-29", "测试源")
+        self.assertEqual(head_10y, "估值：PE TTM 22.0 倍，低于 10 年中位数 30.0 倍（处于 0% 分位）。")
+        self.assertIn("全样本自 2012-01-06 起中位数 30.0 倍（29% 分位）", detail_10y)
+
+        head_all, detail_all = rh.pe_takeaway(long_pe, "2026-07-29", "测试源", percentile_years=0)
+        self.assertEqual(head_all, "估值：PE TTM 22.0 倍，低于 2012 年以来中位数 30.0 倍（处于 29% 分位）。")
+        self.assertNotIn("全样本自", detail_all)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(BULL, encoding="utf-8")
+            pe_path = Path(tmp) / "pe.csv"
+            pe_path.write_text(
+                "date,pe\n" + "\n".join(f"{d.isoformat()},{v}" for d, v in long_pe),
+                encoding="utf-8",
+            )
+            page_10y = rh.run(["--report", str(bull), "--pe-file", str(pe_path)]).read_text(encoding="utf-8")
+            self.assertIn("低于 10 年中位数 30.0 倍（处于 0% 分位）", page_10y)
+            page_all = rh.run(
+                ["--report", str(bull), "--pe-file", str(pe_path), "--percentile-years", "0"]
+            ).read_text(encoding="utf-8")
+            self.assertIn("低于 2012 年以来中位数 30.0 倍（处于 29% 分位）", page_all)
+
     def test_merge_replaces_keeps_or_appends(self) -> None:
         md = [("状态。", ""), ("天数：旧数字。", ""), ("估值：组合 P/E 快照。", "")]
         days, pe = ("天数：新数字。", "d"), ("估值：新 PE。", "p")

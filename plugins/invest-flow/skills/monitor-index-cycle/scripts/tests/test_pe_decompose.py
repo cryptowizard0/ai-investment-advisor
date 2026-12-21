@@ -121,6 +121,16 @@ class ValuationCellTests(unittest.TestCase):
         self.assertIsNone(valuation_cell(result, weekly(date(2025, 1, 1), [20.0] * 60),
                                          points, 10, 10))
 
+    def test_percentile_zero_years_uses_full_prior_history(self):
+        pe = weekly(date(2012, 1, 6), [15.0] * 220 + [30.0] * 540)
+        as_of = pe.dates[-1] + timedelta(weeks=1)
+        pct_10y, start_10y = pe.percentile(22.0, as_of, years=10)
+        pct_all, start_all = pe.percentile(22.0, as_of, years=0)
+        self.assertEqual(pct_10y, 0.0)
+        self.assertGreater(start_10y, date(2016, 1, 1))
+        self.assertAlmostEqual(pct_all, 220 / 760 * 100, places=2)
+        self.assertEqual(start_all, date(2012, 1, 6))
+
 
 class CliTests(unittest.TestCase):
     def test_markdown_end_to_end(self):
