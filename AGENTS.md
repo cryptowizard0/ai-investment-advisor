@@ -89,9 +89,9 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 - `plugins/invest-flow/skills/research-earnings/scripts/generate_report.py` - earnings report analysis skeleton generator
 - `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py` - close-to-close threshold cycle detector for index bull/bear tables
-- `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py` - concise chart-backed HTML page per bull/bear cycle report (overwritten in place, links back to the Markdown and the sibling table)
+- `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py` - concise chart-backed HTML page per bull/bear cycle report (overwritten in place, links back to the Markdown and the sibling table)
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator
-- `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
+- `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
 - `plugins/invest-flow/skills/output-report-index/scripts/serve_reports.py` - UTF-8 local report static server
@@ -118,9 +118,9 @@ python -m unittest \
   plugins/invest-flow/skills/monitor-us-market/scripts/tests/test_create_report.py \
   plugins/invest-flow/skills/monitor-index-valuation/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_calculate_cycles.py \
-  plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_render_html.py \
+  plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_render_cycle_html.py \
   plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/tests/test_build_nhnl.py \
-  plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/tests/test_render_html.py \
+  plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/tests/test_render_nhnl_html.py \
   plugins/invest-flow/skills/chain-alpha-position-plan/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_generate_index.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_serve_reports.py
@@ -138,13 +138,13 @@ python plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_repor
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py --prices-file prices.csv --seed-kind auto --format markdown
 
 # Render the HTML page for one cycle report (repeat for the bear table)
-python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py --report output/monitor/monitor-index-cycle-bull-COMP.md
+python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py --report output/monitor/monitor-index-cycle-bull-COMP.md
 
 # Read the NH-NL breadth state machine for the SOX universe
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py --preset sox --format markdown
 
 # Render the NH-NL HTML dashboard from finished reports and cached breadth CSVs
-python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py --report output/monitor/monitor-nhnl-bottom-SOX-2026-12-21.md --breadth output/cache/market-data/nhnl-sox-20261221/nhnl_daily_SOX.csv
+python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py --report output/monitor/monitor-nhnl-bottom-SOX-2026-12-21.md --breadth output/cache/market-data/nhnl-sox-20261221/nhnl_daily_SOX.csv
 
 # Generate a Chain Alpha entry-plan report
 python plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py NVDA --company "NVIDIA" --company-type 成长 --pe-file pe_5y.csv --current-price 181.40 --max-loss-streak 0 --ref-pe 35.4 --grade 通过 --drawdown-budget 2

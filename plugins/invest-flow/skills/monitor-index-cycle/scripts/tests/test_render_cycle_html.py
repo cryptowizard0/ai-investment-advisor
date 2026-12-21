@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import render_html as rh  # noqa: E402
+import render_cycle_html as rh  # noqa: E402
 
 BULL = """# 测试指数（TST）历史牛市周期
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import render_html as rh  # noqa: E402
+import render_nhnl_html as rh  # noqa: E402
 
 REPORT = """# 测试指数（TEST）NH-NL 宽度状态监控（2026-12-21）
 

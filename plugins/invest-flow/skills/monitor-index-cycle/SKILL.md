@@ -80,9 +80,9 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 两个 md 都更新完后，各运行一次（默认输出到 md 同名 `.html`，原地覆盖）：
 
 ```bash
-python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py \
+python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py \
   --report output/monitor/monitor-index-cycle-bull-{CODE}.md
-python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py \
+python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py \
   --report output/monitor/monitor-index-cycle-bear-{CODE}.md
 ```
 
@@ -107,7 +107,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py \
 ## Resources
 
 - `scripts/calculate_cycles.py`：用日频收盘价和反转阈值识别已完成及当前牛熊周期。
-- `scripts/render_html.py`：从定稿 md 生成带图表的 HTML 速览页（一份报告一页，原地覆盖）。
+- `scripts/render_cycle_html.py`：从定稿 md 生成带图表的 HTML 速览页（一份报告一页，原地覆盖）。
 - `references/methodology.md`：确认规则、边界条件、P/E 与均值口径、更新检查表。
 - `assets/monitor-index-cycle-bull-template.md`：新指数牛市表模板。
 - `assets/monitor-index-cycle-bear-template.md`：新指数熊市表模板。

@@ -78,7 +78,7 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
 md 定稿后，每份报告各运行一次（默认输出到 md 同名 `.html`）：
 
 ```bash
-python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py \
+python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py \
   --report output/monitor/monitor-nhnl-bottom-SOX-{YYYY-MM-DD}.md \
   --breadth output/cache/market-data/nhnl-sox-{YYYYMMDD}/nhnl_daily_SOX.csv
 ```
@@ -103,6 +103,6 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py \
 ## Resources
 
 - `scripts/build_nhnl.py`：宽度计算、阈值换算、状态机、指数层读数（支持离线数据）。
-- `scripts/render_html.py`：从定稿 md + 日度宽度 CSV 生成带图表的 HTML 速览页（一份报告一页）。
+- `scripts/render_nhnl_html.py`：从定稿 md + 日度宽度 CSV 生成带图表的 HTML 速览页（一份报告一页）。
 - `references/methodology.md`：书中方法逐条量化、阈值换算推导、SOX 历史命中验证、边界条件。
 - `assets/report-template.md`：监控报告骨架。
