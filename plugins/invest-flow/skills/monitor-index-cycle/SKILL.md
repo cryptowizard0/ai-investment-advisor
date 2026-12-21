@@ -9,10 +9,10 @@ description: "Create, verify, and update stock-index bull/bear market cycle tabl
 
 输出目录：`./output/monitor/`
 
-- 牛市：`monitor-index-cycle-bull-{CODE}.md`
-- 熊市：`monitor-index-cycle-bear-{CODE}.md`
+- 牛市：`monitor-index-cycle-bull-{CODE}.md` + 速览页 `monitor-index-cycle-bull-{CODE}.html`
+- 熊市：`monitor-index-cycle-bear-{CODE}.md` + 速览页 `monitor-index-cycle-bear-{CODE}.html`
 
-文件名保持稳定，分析日期与行情截止日写在正文中，后续直接更新同一文件。
+文件名保持稳定，分析日期与行情截止日写在正文中，后续直接更新同一文件；HTML 速览页与 md 同名同目录，**一份报告一页**，随 md 原地覆盖。
 
 ## 运行频率与报告触发
 
@@ -70,8 +70,27 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 - 历史均值只包含已完成周期；当前未完成周期不得纳入。
 - 正文顶部同时标注“分析日期”和“行情数据截至日期”。
 - 若 20% 反转已确认，关闭上一周期，并在另一张表新增从该峰/谷回溯开始的当前周期。
+- 速览页直接从 md 抽取以下内容，格式要守住：
+  - 顶部引用块里的 `> **结论：一句话结论。** 细节……`；确认线写成 `熊市确认线为 **数值**` 或 `牛市确认线为 **数值**`；
+  - `## 一分钟白话速读`：3-5 条编号大白话，每条以**加粗的一句话结论**开头（≤30 字，是结论不是话题标签）；
+  - 周期表保持在 `<!-- cycle-table:start -->` 与 `<!-- cycle-table:end -->` 之间，表头含 序号/起始日/终止日/持续天数/幅度/主要原因，当前周期的序号带"本轮至今"。
 
-### 6. 验证
+### 6. 生成 HTML 速览页
+
+两个 md 都更新完后，各运行一次（默认输出到 md 同名 `.html`，原地覆盖）：
+
+```bash
+python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py \
+  --report output/monitor/monitor-index-cycle-bull-{CODE}.md
+python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py \
+  --report output/monitor/monitor-index-cycle-bear-{CODE}.md
+```
+
+- 页面自包含（内联 SVG 图表与样式，无外部资源），离线可开，跟随浅色/深色模式。
+- 内容：状态卡（图标+"牛市进行中/熊市进行中/当前没有进行中的熊市"+结论句）、指标卡（本轮或上一轮幅度与天数、历史均值、确认线）、一分钟结论（标题常显，细节可展开）、历次周期幅度与持续天数柱状图（本轮/上一轮高亮，虚线为历史均值，悬停看起止日与原因）、全部周期明细表；右上角"查看完整报告"链回 md，"看熊市表/看牛市表"跳到另一张表的速览页。
+- 生成后用浏览器打开看一眼：结论是否完整、图表标签有无重叠、两个链接能否打开。
+
+### 7. 验证
 
 - 独立复算：幅度、持续天数、20% 阈值和最新回撤。
 - 检查牛市终点是否与熊市起点一致、熊市终点是否与下一轮牛市起点一致。
@@ -83,10 +102,12 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 - 中文输出；保留 P/E、EOD 等常用英文术语。
 - 必须包含：统计日期、数据截止日、完整周期表、当前状态、计算依据、P/E 口径、原因与来源、免责声明。
 - 免责声明：`本表为公开数据的客观整理与周期统计，不构成投资建议。`
+- 每次更新完整报告都要同步生成两张表的 HTML 速览页，并在回复里同时给出 md 与 html 的路径。
 
 ## Resources
 
 - `scripts/calculate_cycles.py`：用日频收盘价和反转阈值识别已完成及当前牛熊周期。
+- `scripts/render_html.py`：从定稿 md 生成带图表的 HTML 速览页（一份报告一页，原地覆盖）。
 - `references/methodology.md`：确认规则、边界条件、P/E 与均值口径、更新检查表。
 - `assets/monitor-index-cycle-bull-template.md`：新指数牛市表模板。
 - `assets/monitor-index-cycle-bear-template.md`：新指数熊市表模板。

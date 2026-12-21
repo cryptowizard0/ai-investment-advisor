@@ -89,6 +89,7 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 - `plugins/invest-flow/skills/research-earnings/scripts/generate_report.py` - earnings report analysis skeleton generator
 - `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py` - close-to-close threshold cycle detector for index bull/bear tables
+- `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py` - concise chart-backed HTML page per bull/bear cycle report (overwritten in place, links back to the Markdown and the sibling table)
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
@@ -117,6 +118,7 @@ python -m unittest \
   plugins/invest-flow/skills/monitor-us-market/scripts/tests/test_create_report.py \
   plugins/invest-flow/skills/monitor-index-valuation/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_calculate_cycles.py \
+  plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_render_html.py \
   plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/tests/test_build_nhnl.py \
   plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/tests/test_render_html.py \
   plugins/invest-flow/skills/chain-alpha-position-plan/scripts/tests/test_generate_report.py \
@@ -134,6 +136,9 @@ python plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_repor
 
 # Detect bull/bear cycles from an index EOD close CSV
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py --prices-file prices.csv --seed-kind auto --format markdown
+
+# Render the HTML page for one cycle report (repeat for the bear table)
+python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_html.py --report output/monitor/monitor-index-cycle-bull-COMP.md
 
 # Read the NH-NL breadth state machine for the SOX universe
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py --preset sox --format markdown
@@ -183,7 +188,7 @@ Active packaged skills:
 - `research-earnings` - institutional earnings report, guidance, call, and expectation-gap analysis
 - `research-institutional` - whale accumulation/distribution analysis
 - `monitor-index-valuation` - index valuation price-sensitivity table: ±price move -> TTM P/E (整体法 aggregate caliber) -> N-year percentile, with single-caliber consistency guardrails and cyclical-earnings distortion checks
-- `monitor-index-cycle` - create and update stable per-index bull/bear cycle tables from EOD closes using close-to-close reversal thresholds, with turning-point P/E, evidence-backed causes, explicit data cutoffs, and current-cycle handling
+- `monitor-index-cycle` - create and update stable per-index bull/bear cycle tables from EOD closes using close-to-close reversal thresholds, with turning-point P/E, evidence-backed causes, explicit data cutoffs, and current-cycle handling; each bull/bear report also gets a chart-backed HTML page (status, tiles, per-cycle amplitude/duration charts) linking back to the Markdown
 - `monitor-nhnl-bottom` - Elder-style NH-NL breadth state machine (Sell & Sell Short ch.10) over an index/sector universe: 250-day new-high/new-low counts, universe-size-rescaled capitulation (-0.571) / floor (-0.857) / bull-confirmation (+0.357) ratio thresholds, S1-S4 major-bottom checklist (capitulation spike -> zero recross -> valid bullish divergence -> low-volume retest), P0-P6+PX state classification with two-sided trigger playbooks, plus index-level Impulse/value-zone/false-breakout reads; ships a SOX 30-member preset and offline price-file mode; every run also renders a concise chart-backed HTML dashboard (state badge, KPI tiles, price + breadth-ratio charts with thresholds, trigger cards) that links back to the full Markdown report
 - `monitor-gold` - gold bubble risk and macro signal analysis
 - `research-reflexivity` - Soros-style reflexivity analysis with quick (5-minute stage check) and deep (full-cycle) modes
@@ -228,6 +233,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-index-valuation-{index}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-index-cycle-bull-{CODE}.md`
   - `output/monitor/monitor-index-cycle-bear-{CODE}.md`（文件名稳定，原地更新）
+  - `output/monitor/monitor-index-cycle-{bull|bear}-{CODE}.html`（HTML 速览页，一份报告一页，随 md 原地覆盖）
   - `output/monitor/monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.html`（HTML 速览页，一份报告一页，链接回 md）
   - `output/monitor/monitor-gold-{analysis-type}-{date}.md`
