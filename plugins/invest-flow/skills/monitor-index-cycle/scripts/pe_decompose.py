@@ -6,7 +6,12 @@ Price = P/E x TTM earnings, so for any leg
 
 P/E never confirms or voids a cycle. This helper only annotates the cycle
 table and, for a pending bull, says which valuation cell the trough falls in
-(see references/methodology.md section 6).
+(see references/methodology.md section 4.2).
+
+Percentiles use the shared definition in
+market-data-router/scripts/index_valuation.py (strictly-below share, trailing
+calendar-year window, >= 20 observations) so they match
+monitor-index-valuation for the same series, date and window.
 """
 
 from __future__ import annotations
@@ -15,12 +20,19 @@ import argparse
 import bisect
 import csv
 import json
+import sys
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Sequence
 
-from calculate_cycles import (
+SHARED_DIR = Path(__file__).resolve().parents[2] / "market-data-router" / "scripts"
+if str(SHARED_DIR) not in sys.path:
+    sys.path.insert(0, str(SHARED_DIR))
+
+import index_valuation as iv  # noqa: E402
+
+from calculate_cycles import (  # noqa: E402
     DEFAULT_GUARD_DAYS,
     Cycle,
     CycleResult,
@@ -49,18 +61,15 @@ class PeSeries:
         return self.dates[index], self.values[index]
 
     def percentile(self, value: float, day: date, years: int) -> tuple[float, date] | None:
-        """Share of observations in the ``years`` before ``day`` below ``value``,
-        plus the first observation date actually used (later than the nominal
-        window start when the series is shorter). ``years=0`` uses all prior
-        observations."""
-        lo = 0 if years <= 0 else bisect.bisect_left(
-            self.dates, day - timedelta(days=round(years * 365.25))
-        )
-        hi = bisect.bisect_left(self.dates, day)
-        window = self.values[lo:hi]
-        if len(window) < 20:
+        """Shared-definition percentile of ``value`` among observations in the
+        ``years`` before ``day`` (``day`` itself excluded: only what was known
+        before the turning point), plus the first observation date actually
+        used. ``years=0`` uses all prior observations."""
+        ranked = iv.windowed_percentile(value, iv.Series(self.dates, self.values),
+                                        day, years, include_end=False)
+        if ranked is None:
             return None
-        return sum(v < value for v in window) / len(window) * 100.0, self.dates[lo]
+        return ranked.percentile, ranked.window_start
 
 
 @dataclass(frozen=True)

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 
@@ -30,6 +31,8 @@ def load_generator_module():
         raise AssertionError(f"Cannot load generator script: {SCRIPT_PATH}")
 
     module = importlib.util.module_from_spec(spec)
+    # Dataclasses resolve annotations through sys.modules, so register first.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -65,10 +68,16 @@ class ComputationTests(unittest.TestCase):
         self.assertEqual(generator.interp_percentile(10.0, ANCHORS), 0.0)
         self.assertEqual(generator.interp_percentile(999.0, ANCHORS), 100.0)
 
-    def test_empirical_percentile_weak_rank(self) -> None:
+    def test_empirical_percentile_strict_rank(self) -> None:
         generator = load_generator_module()
         self.assertEqual(generator.empirical_percentile(25.0, [10, 20, 30, 40]), 50.0)
-        self.assertEqual(generator.empirical_percentile(40.0, [10, 20, 30, 40]), 100.0)
+        # Shared definition with monitor-index-cycle: strictly below.
+        self.assertEqual(generator.empirical_percentile(40.0, [10, 20, 30, 40]), 75.0)
+
+    def test_parse_windows(self) -> None:
+        generator = load_generator_module()
+        self.assertEqual(generator.parse_windows("5,10,5"), [5.0, 10.0])
+        self.assertEqual(generator.parse_windows("0"), [0.0])
 
 
 class CreateReportTests(unittest.TestCase):
@@ -103,7 +112,7 @@ class CreateReportTests(unittest.TestCase):
 
             text = first_path.read_text(encoding="utf-8")
             self.assertIn("科创50(000688)指数估值敏感性分析", text)
-            self.assertIn("当前分位:98.1%", text)
+            self.assertIn("当前分位:5年 98.1%", text)
             # Current row is bolded with the base multiple.
             self.assertIn("**232.5**", text)
             # +10% row: 232.51 * 1.10 = 255.8 -> ~99.5 percentile.
@@ -137,6 +146,76 @@ class CreateReportTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIn("monitor-index-valuation-NDX-2026-07-14.md", path.name)
             self.assertIn("待填写", text)
+
+    def test_series_mode_reports_each_window_and_second_ruler(self) -> None:
+        generator = load_generator_module()
+        iv = generator.iv
+        # 12 years of weekly P/E: a slow climb from 10 to ~40, last value 20.
+        start = date(2014, 1, 3)
+        values = [10.0 + i * 0.05 for i in range(12 * 52)] + [20.0]
+        series = iv.Series([start + timedelta(weeks=i) for i in range(len(values))], values)
+        pb = iv.Series(series.dates, [2.0 + i * 0.01 for i in range(len(values))])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            template_path = output_dir / "template.md"
+            template_path.write_text(TEMPLATE + "\n截至:{{数据截至}}\n{{第二把尺}}", encoding="utf-8")
+            report_date = series.dates[-1] + timedelta(days=3)
+
+            path = generator.create_report(
+                index_name="费城半导体",
+                code="SOX",
+                source="StockCheck（供应商指数级）",
+                metric="TTM P/E",
+                base=None,
+                moves=generator.parse_moves("0.05,-0.05"),
+                report_date=report_date,
+                output_dir=output_dir,
+                template_path=template_path,
+                windows=[5.0, 10.0],
+                series=series,
+                alt=generator.AltRuler(pb, "P/B", "StockCheck"),
+            )
+            text = path.read_text(encoding="utf-8")
+
+        cutoff = series.dates[-1]
+        five = iv.windowed_percentile(20.0, series, cutoff, 5).percentile
+        ten = iv.windowed_percentile(20.0, series, cutoff, 10).percentile
+        self.assertIn(f"当前分位:5 年 {five:.1f}%；10 年 {ten:.1f}%", text)
+        self.assertIn("| 情景 | TTM P/E | 5 年分位 | 较现在 | 10 年分位 | 较现在 |", text)
+        self.assertIn(f"截至:{cutoff.isoformat()}", text)  # series date, not report date
+        self.assertIn("**20.0**", text)  # base defaults to the latest observation
+        self.assertIn("指标：P/B", text)
+        self.assertIn("| 情景 | P/B |", text)
+
+    def test_series_mode_rejects_override_and_missing_source(self) -> None:
+        generator = load_generator_module()
+        iv = generator.iv
+        series = iv.Series([date(2026, 1, 2) + timedelta(weeks=i) for i in range(30)],
+                           [20.0 + i for i in range(30)])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir)
+            template_path = output_dir / "template.md"
+            template_path.write_text(TEMPLATE, encoding="utf-8")
+            common = dict(index_name="纳斯达克100", code="NDX", metric="TTM P/E", base=None,
+                          moves=[0.0], report_date=date(2026, 12, 31), output_dir=output_dir,
+                          template_path=template_path, series=series)
+            with self.assertRaises(ValueError):
+                generator.create_report(source="s", current_pct=50.0, **common)
+            with self.assertRaises(ValueError):
+                generator.create_report(source=None, **common)
+
+    def test_load_cached_reads_source_from_metadata(self) -> None:
+        generator = load_generator_module()
+        iv = generator.iv
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache = Path(tmpdir)
+            series = iv.Series([date(2026, 1, 2), date(2026, 1, 9)], [20.0, 21.0])
+            iv.store(cache, "NDX", "pe", series, source="StockCheck",
+                     caliber="供应商指数级", frequency="周度", url=None)
+            loaded, source = generator.load_cached(str(cache / "NDX-pe.csv"), None, date(2026, 1, 5))
+        self.assertEqual(loaded.values, [20.0])  # truncated to the analysis date
+        self.assertIn("StockCheck（供应商指数级；周度，截至 2026-01-09）", source)
 
     def test_validates_inputs(self) -> None:
         generator = load_generator_module()

@@ -872,10 +872,22 @@ PE_MISSING = ("估值：没有同源 PE TTM 序列，给不出历史中位数位
               "生成页面时用 --pe-file 传入同一指数、同一口径的 PE TTM 序列（date,pe）即可补上这一条。")
 
 
+def _shared_valuation():
+    """Import the shared index valuation module (market-data-router)."""
+    shared = Path(__file__).resolve().parents[2] / "market-data-router" / "scripts"
+    if str(shared) not in sys.path:
+        sys.path.insert(0, str(shared))
+    import index_valuation
+    return index_valuation
+
+
 def pe_takeaway(pe: list | None, as_of: str, source: str | None,
                 percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> tuple[str, str] | None:
     """Latest P/E TTM against the trailing ``percentile_years`` median/percentile
-    (aligned with pe_decompose.py; ``percentile_years=0`` uses the full series)."""
+    (``percentile_years=0`` uses the full series). Window and rank come from the
+    shared definition in market-data-router/scripts/index_valuation.py, so the
+    percentile equals monitor-index-valuation's for the same series and window."""
+    iv = _shared_valuation()
     cutoff = _day(as_of) if as_of else None
     all_points = sorted(
         ((d, v) for d, v in (pe or []) if cutoff is None or d <= cutoff),
@@ -884,16 +896,14 @@ def pe_takeaway(pe: list | None, as_of: str, source: str | None,
     if not all_points:
         return None
     obs_day, latest = all_points[-1]
-    if percentile_years > 0:
-        window_start = obs_day - timedelta(days=round(percentile_years * 365.25))
-        points = [(d, v) for d, v in all_points if d >= window_start]
-    else:
-        points = all_points
-    if len(points) < 20:
+    series = iv.Series([d for d, _ in all_points], [v for _, v in all_points])
+    ranked = iv.windowed_percentile(latest, series, obs_day, percentile_years)
+    if ranked is None:
         return None
-    values = [v for _, v in points]
+    dates, values = iv.window_values(series, obs_day, percentile_years)
+    points = list(zip(dates, values))
     q1, med, q3 = statistics.quantiles(values, n=4)
-    rank = sum(v < latest for v in values) / len(values) * 100
+    rank = ranked.percentile
     start = points[0][0]
     trimmed = percentile_years > 0 and len(points) < len(all_points)
     window_label = f"{percentile_years} 年" if trimmed else f"{start.year} 年以来"
@@ -906,7 +916,7 @@ def pe_takeaway(pe: list | None, as_of: str, source: str | None,
     if trimmed:
         all_values = [v for _, v in all_points]
         full_med = statistics.median(all_values)
-        full_rank = sum(v < latest for v in all_values) / len(all_values) * 100
+        full_rank = iv.percentile_rank(latest, all_values)
         full_note = (f'全样本自 {all_points[0][0].isoformat()} 起中位数 {full_med:.1f} 倍'
                      f'（{full_rank:.0f}% 分位）；')
     detail = (f'{source + "，" if source else ""}{start.isoformat()} 至 {obs_day.isoformat()} 共 {len(values)} 个观测，'

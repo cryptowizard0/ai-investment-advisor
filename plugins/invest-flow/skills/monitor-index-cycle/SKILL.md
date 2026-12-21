@@ -32,6 +32,7 @@ description: "Create, verify, and update stock-index bull/bear market cycle tabl
 ### 1. 锁定标的和现有状态
 
 - 确认指数名称、代码、时区、分析日期、最新完整交易日和阈值（默认 20%）。
+- **纳指统一用纳斯达克 100（NDX，Yahoo `^NDX`）**，与 `monitor-index-valuation`、`monitor-nhnl-bottom` 同口径；既有的 COMP（Nasdaq Composite）周期表保留作历史参照，不再作为纳指主口径。
 - 若已有报告，先读取牛市和熊市两个文件，确认最后一个已完成极值和当前周期方向。
 - 若是新指数，从 `assets/` 复制两个模板，替换占位符后再填表。
 
@@ -63,12 +64,14 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 
 - 记录峰谷当日的指数级 TTM P/E；起始值、结束值和历史比较必须同源同口径。
 - 无日频观测时可在极短区间内按价格比例估算，但必须标记 `≈`、写明公式与“盈利不变”假设。
-- 有同源 P/E 序列（`date,pe` CSV）时，用拆分脚本填"估值变化 / 隐含盈利变化 / 类型"三列，并给出当前反弹（牛市待确认）的估值格：
+- P/E 序列统一取共用缓存 `output/cache/market-data/index-valuation/{CODE}-pe.csv`（`date,pe`，口径与截止日见同目录 `{CODE}.meta.json`），不在会话中临时找源；缓存缺失或过期时先运行 `python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code {CODE}`（SOX / NDX / SPX），其他指数用该脚本的 `import` 子命令登记。
+- 分位定义与 `monitor-index-valuation` 共用（`index_valuation.windowed_percentile`：窗口内严格低于该值的占比、按日历年回溯、少于 20 个观测不给分位），同一序列、同一日期、同为 10 年窗口时两边分位相同。
+- 用拆分脚本填"估值变化 / 隐含盈利变化 / 类型"三列，并给出当前反弹（牛市待确认）的估值格：
 
 ```bash
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py \
   --prices-file prices.csv \
-  --pe-file pe.csv \
+  --pe-file output/cache/market-data/index-valuation/SOX-pe.csv \
   --percentile-years 10
 ```
 
@@ -105,7 +108,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.
   --report output/monitor/monitor-index-cycle-bull-{CODE}.md \
   --cycles-json cycles.json \
   --prices-file prices.csv \
-  --pe-file pe.csv --pe-source "StockCheck SOX.GI 周度"
+  --pe-file output/cache/market-data/index-valuation/SOX-pe.csv --pe-source "StockCheck SOX.GI 周度"
 ```
 
 - `--cycles-json` 推荐传第 3 步 `calculate_cycles.py --format json` 的输出：直接读取结构化的当前位置、待定/坐实/作废/确认线、作废的反弹清单、精确峰谷收盘和 `threshold`/`guard_days` 参数，不再脆弱依赖 Markdown 正则；Markdown 只负责标题、白话速读和人工归因原因（不传时兼容旧流程从 md 抽取）。
