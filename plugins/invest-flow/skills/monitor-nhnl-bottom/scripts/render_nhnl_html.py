@@ -57,6 +57,9 @@ IMPULSE_TEXT = {"red": "红灯 · 禁买", "green": "绿灯 · 禁空", "blue": 
 IMPULSE_NOTE = {"red": "战略上不买入", "green": "下跌冲量消失，允许按计划买",
                 "blue": "禁买已解除，但还没给买入许可"}
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])(P[0-6]|PX|NEUTRAL)(?![A-Za-z0-9])")
+# Human override written as `{脚本CODE}（名义）— 实质为 {CODE} …`; state names such as
+# PX's "P6/P0 判定期" also contain codes, so only this marker may change the state.
+OVERRIDE_RE = re.compile(r"实质为\s*(P[0-6]|PX|NEUTRAL)(?![A-Za-z0-9])")
 
 
 # ---------------------------------------------------------------- parsing
@@ -142,9 +145,11 @@ def parse_report(text: str) -> dict:
     if not state_sec:
         raise ValueError("报告缺少『状态判定』小节")
     verdict = state_sec[0].split("状态判定", 1)[1].lstrip("：: ")
-    codes = CODE_RE.findall(verdict)
-    if not codes:
+    leading = CODE_RE.search(verdict)
+    if not leading:
         raise ValueError(f"状态判定标题里找不到状态代码：{state_sec[0]}")
+    override = OVERRIDE_RE.search(verdict)
+    state = override.group(1) if override else leading.group(1)
 
     triggers = []
     trigger_sec = _find_section(sections, "触发器")
@@ -161,8 +166,8 @@ def parse_report(text: str) -> dict:
         "universe": int(universe.group(1)) if universe else None,
         "takeaways": takeaways,
         "verdict": verdict,
-        "state": codes[-1],                       # human verdict is written last
-        "nominal_state": codes[0] if codes[0] != codes[-1] else None,
+        "state": state,
+        "nominal_state": leading.group(1) if state != leading.group(1) else None,
         "triggers": triggers[:3],
     }
 
@@ -252,6 +257,10 @@ def fmt_signed(value: float, digits: int = 3) -> str:
 def nice_ticks(lo: float, hi: float, count: int = 4) -> list[float]:
     """Round tick values (1/2/2.5/5 x 10^k) covering [lo, hi]."""
     import math
+    if hi <= lo:
+        # Flat series (one weekly close, or all equal): widen so chart scales never divide by zero.
+        pad = abs(lo) * 0.1 or 1.0
+        lo, hi = lo - pad, hi + pad
     raw = (hi - lo) / max(count, 1)
     mag = 10 ** math.floor(math.log10(raw)) if raw > 0 else 1
     step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)

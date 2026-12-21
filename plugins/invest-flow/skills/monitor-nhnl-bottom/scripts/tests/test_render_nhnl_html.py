@@ -57,7 +57,7 @@ class ParseReportTests(unittest.TestCase):
         self.assertEqual(parsed["analysis_date"], "2026-12-21")
         self.assertEqual(parsed["data_date"], "2026-12-18")
         self.assertEqual(parsed["universe"], 40)
-        self.assertEqual(parsed["state"], "P0")           # human verdict is last
+        self.assertEqual(parsed["state"], "P0")           # explicit 实质为 override
         self.assertEqual(parsed["nominal_state"], "P6")
         heads = [head for head, _ in parsed["takeaways"]]
         self.assertEqual(heads[0], "宽度已经转弱。")
@@ -73,6 +73,14 @@ class ParseReportTests(unittest.TestCase):
         self.assertEqual(parsed["state"], "NEUTRAL")
         self.assertIsNone(parsed["nominal_state"])
 
+    def test_codes_inside_state_name_are_not_an_override(self) -> None:
+        # build_nhnl.py's own PX label mentions P6 and P0.
+        parsed = rh.parse_report(REPORT.replace(
+            "P6（名义）— 实质为 P0 熊市初段边缘",
+            "PX — P6/P0 判定期（新高枯竭但零新低，等两侧触发器裁决）"))
+        self.assertEqual(parsed["state"], "PX")
+        self.assertIsNone(parsed["nominal_state"])
+
     def test_missing_takeaways_is_a_clear_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "白话速读"):
             rh.parse_report(REPORT.replace("一分钟白话速读", "摘要"))
@@ -84,6 +92,16 @@ class HelperTests(unittest.TestCase):
         self.assertLessEqual(ticks[0], 6637)
         self.assertGreaterEqual(ticks[-1], 14913)
         self.assertEqual(ticks, [5000, 7500, 10000, 12500, 15000])
+
+    def test_flat_price_series_still_renders(self) -> None:
+        ticks = rh.nice_ticks(100, 100)
+        self.assertLess(ticks[0], 100)
+        self.assertGreater(ticks[-1], 100)
+        self.assertGreater(rh.nice_ticks(0, 0)[-1], 0)
+        idx = pd.date_range("2026-12-04", periods=3, freq="W-FRI")
+        for weeks in (pd.DataFrame({"close": [100.0]}, index=idx[:1]),
+                      pd.DataFrame({"close": [100.0] * 3}, index=idx)):
+            self.assertIn("price-line", rh.price_chart("t", weeks, None))
 
     def test_weekly_frame_matches_build_script_aggregation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
