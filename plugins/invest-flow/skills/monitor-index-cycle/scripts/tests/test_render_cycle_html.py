@@ -1,4 +1,5 @@
 import sys
+from datetime import timedelta
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,44 +123,128 @@ class PendingBullTests(unittest.TestCase):
         self.assertIn("距坐实线 <b>+43.6%</b>", block)
         self.assertIn("坐实日 <b>2027-05-19</b>", block)
 
-    def test_status_cards(self) -> None:
+    def test_status_card(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
             bull.write_text(PENDING_BULL, encoding="utf-8")
-            self.assertIn("牛市（待定）", rh.run(["--report", str(bull)]).read_text(encoding="utf-8"))
-            bear = Path(tmp) / "monitor-index-cycle-bear-TST.md"
-            bear.write_text(BEAR_LEGACY.replace(
-                "> **分析日期", "> **结论：上一轮熊市可能还没走完。**\n" + PENDING_LINE + "\n> **分析日期"),
-                encoding="utf-8")
-            self.assertIn("熊市暂停：牛市待定", rh.run(["--report", str(bear)]).read_text(encoding="utf-8"))
+            page = rh.run(["--report", str(bull)]).read_text(encoding="utf-8")
+            self.assertIn("牛市（待定）", page)
+            self.assertIn("待定牛市", page)                         # dashed band in the legend
+
+
+BEAR_WITH_VOIDS = BEAR_LEGACY.replace(
+    "> **分析日期", "> **结论：当前没有进行中的熊市。**\n> **分析日期") + """
+## 作废的反弹
+
+| 起涨日 | 见顶日 | 持续天数 | 涨幅 | 确认日 | 作废日 | 所在熊市 |
+|:--:|:--:|--:|--:|:--:|:--:|:--:|
+| 2002-02-05 | 2002-03-08 | 31 | +25.10% | 2002-03-01 | 2002-07-10 | (2) |
+"""
+
+PRICES = "date,close\n" + "\n".join(
+    f"{d},{c}" for d, c in [("2001-01-02", 100), ("2001-06-01", 140), ("2002-02-05", 90),
+                            ("2002-03-08", 112.59), ("2003-01-02", 77), ("2007-10-01", 200.2),
+                            ("2009-03-09", 92.1), ("2025-04-08", 152.75), ("2026-06-02", 271.06),
+                            ("2026-07-29", 244.43)])
 
 
 class RenderTests(unittest.TestCase):
-    def test_page_written_in_place_with_md_and_sibling_links(self) -> None:
+    def test_voided_rallies_parsed(self) -> None:
+        self.assertEqual(rh.parse_voided(BEAR_WITH_VOIDS), [
+            {"start": "2002-02-05", "end": "2002-03-08", "days": 31, "amp": 25.1, "void": "2002-07-10"}])
+        self.assertEqual(rh.parse_voided(BULL), [])
+
+    def test_combined_path_drops_kind(self) -> None:
+        for kind in ("bull", "bear"):
+            path = Path(f"out/monitor-index-cycle-{kind}-SOX.md")
+            self.assertEqual(rh.combined_path(path, kind), Path("out/monitor-index-cycle-SOX.html"))
+
+    def test_one_page_for_both_reports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
             bear = Path(tmp) / "monitor-index-cycle-bear-TST.md"
             bull.write_text(BULL, encoding="utf-8")
             out = rh.run(["--report", str(bull)])
-            self.assertEqual(out.name, "monitor-index-cycle-bull-TST.html")
+            self.assertEqual(out.name, "monitor-index-cycle-TST.html")
             page = out.read_text(encoding="utf-8")
             self.assertIn('href="monitor-index-cycle-bull-TST.md"', page)
-            self.assertNotIn("看熊市表", page)                     # no sibling yet
+            self.assertNotIn("monitor-index-cycle-bear-TST.md", page)   # no bear table yet
             self.assertIn("牛市进行中", page)
-            self.assertIn("本轮", page)
             self.assertIn("21,675.12", page)
-            self.assertIn("当前位置", page)
             self.assertIn("最新 24,442.94", page)
+            self.assertIn("全历史牛熊总图", page)
             self.assertNotIn("https://", page)
 
-            bear.write_text(BEAR_LEGACY.replace(
-                "> **分析日期", "> **结论：当前没有进行中的熊市。**\n> **分析日期"), encoding="utf-8")
-            again = rh.run(["--report", str(bull)])
-            self.assertEqual(again, out)                          # overwritten in place
-            self.assertIn('href="monitor-index-cycle-bear-TST.html"', again.read_text(encoding="utf-8"))
-            bear_page = rh.run(["--report", str(bear)]).read_text(encoding="utf-8")
-            self.assertIn("当前没有进行中的熊市", bear_page)
-            self.assertIn("上一轮", bear_page)
+            bear.write_text(BEAR_WITH_VOIDS, encoding="utf-8")
+            again = rh.run(["--report", str(bear)])                # either report gives the same page
+            self.assertEqual(again, out)
+            page = again.read_text(encoding="utf-8")
+            self.assertIn('href="monitor-index-cycle-bull-TST.md"', page)
+            self.assertIn('href="monitor-index-cycle-bear-TST.md"', page)
+            self.assertIn("历次牛市", page)
+            self.assertIn("历次熊市", page)
+            self.assertIn("牛市进行中", page)                         # status comes from the running cycle
+            self.assertIn("倒推", page)                               # no prices: chained turning points
+            self.assertNotIn('class="void-mark"', page)
+
+    def test_prices_draw_real_line_and_void_marks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(BULL, encoding="utf-8")
+            (Path(tmp) / "monitor-index-cycle-bear-TST.md").write_text(BEAR_WITH_VOIDS, encoding="utf-8")
+            prices = Path(tmp) / "prices.csv"
+            prices.write_text(PRICES, encoding="utf-8")
+            page = rh.run(["--report", str(bull), "--prices-file", str(prices)]).read_text(encoding="utf-8")
+            self.assertIn('class="void-mark"', page)
+            self.assertIn("作废的反弹", page)
+            self.assertIn('class="pline bull"', page)
+            self.assertIn('class="pline bear"', page)
+
+
+class TakeawayTests(unittest.TestCase):
+    PE = [(rh._day("2020-01-03") + timedelta(weeks=i), 10.0 + i) for i in range(30)]   # 10 … 39
+
+    def test_days_line_counts_to_data_date_against_median(self) -> None:
+        bull = rh.parse_report(BULL)
+        head, detail = rh.days_takeaway(bull, None, False)
+        # 2025-04-08 → 2026-07-29 = 477 days; completed bulls 150 / 1,733 → median 942.
+        self.assertEqual(head, "天数：本轮牛市已走 477 天，历史中位数 942 天，走到约 51%。")
+        self.assertIn("到暂定极值日 2026-06-02 为 420 天", detail)
+        self.assertIsNone(rh.days_takeaway(None, None, False))
+
+    def test_pe_line_places_latest_against_series_median(self) -> None:
+        head, detail = rh.pe_takeaway(self.PE, "2026-07-29", "测试源")
+        self.assertEqual(head, "估值：PE TTM 39.0 倍，高于 2020 年以来中位数 24.5 倍（处于 97% 分位）。")
+        self.assertIn("测试源，2020-01-03 至", detail)
+        self.assertIsNone(rh.pe_takeaway(self.PE, "2020-02-01", None))        # too few points by then
+        self.assertIsNone(rh.pe_takeaway(None, "2026-07-29", None))
+
+    def test_merge_replaces_keeps_or_appends(self) -> None:
+        md = [("状态。", ""), ("天数：旧数字。", ""), ("估值：组合 P/E 快照。", "")]
+        days, pe = ("天数：新数字。", "d"), ("估值：新 PE。", "p")
+        self.assertEqual(rh.merge_takeaways(md, {"天数": days, "估值": pe}), [("状态。", ""), days, pe])
+        # No P/E series: the report's own 估值 line stays.
+        self.assertEqual(rh.merge_takeaways(md, {"天数": days}), [("状态。", ""), days, md[2]])
+        # Report has neither line: computed ones are appended, P/E falls back to the missing note.
+        self.assertEqual(rh.merge_takeaways([("状态。", "")], {"天数": days}),
+                         [("状态。", ""), days, rh.PE_MISSING])
+
+    def test_page_lists_computed_lines_and_stacks_bull_above_bear(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(BULL, encoding="utf-8")
+            (Path(tmp) / "monitor-index-cycle-bear-TST.md").write_text(BEAR_WITH_VOIDS, encoding="utf-8")
+            pe = Path(tmp) / "pe.csv"
+            pe.write_text("date,pe\n" + "\n".join(f"{d.isoformat()},{v}" for d, v in self.PE), encoding="utf-8")
+            page = rh.run(["--report", str(bull), "--pe-file", str(pe), "--pe-source", "测试源"]).read_text(
+                encoding="utf-8")
+            self.assertIn("天数：本轮牛市已走 477 天", page)
+            self.assertIn("估值：PE TTM 39.0 倍", page)
+            self.assertNotIn(rh.PE_MISSING[0], page)
+            self.assertLess(page.index('class="side bull"'), page.index('class="side bear"'))
+            self.assertEqual(page.count('<div class="pair">'), 2)
+            no_pe = rh.run(["--report", str(bull)]).read_text(encoding="utf-8")
+            self.assertIn(rh.PE_MISSING[0], no_pe)
 
 
 if __name__ == "__main__":
