@@ -153,6 +153,8 @@ class CliTests(unittest.TestCase):
                        "--pe-column", "PE", "--seed-kind", "bear"])
 
         self.assertIn("| 熊市 | 2026-01-02 | 2026-03-02 | -40.00% | 40.0 | 20.0 | -50.0% | +20.0% | 估值杀 |", out)
+        self.assertIn("| 反弹（待确认） | 2026-03-02 | 2026-04-01 |", out)
+        self.assertIn("本轮反弹（牛市待确认）的估值格：", out)
 
     def test_load_pe_honors_as_of_and_rejects_duplicate_dates(self):
         with tempfile.TemporaryDirectory() as temp_dir:

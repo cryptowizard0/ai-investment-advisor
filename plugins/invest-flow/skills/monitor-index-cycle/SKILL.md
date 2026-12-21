@@ -1,11 +1,11 @@
 ---
 name: monitor-index-cycle
-description: "Create, verify, and update stock-index bull/bear market cycle tables using close-to-close reversal thresholds with failed-rally voiding (a 20% bull that undercuts its trough within 180 days without beating the prior bear's peak is folded back into the bear), pending/confirmed bull status with void and settle lines, P/E valuation-vs-earnings decomposition, turning-point dates, duration, amplitude, P/E at extrema, evidence-backed causes, and explicit data-cutoff dates. Use for requests such as 指数牛熊周期表, 更新牛市/熊市历史, 判断指数是否进入牛市或熊市, 跟踪 SOX/纳指/科创板等指数周期, or maintaining existing market-cycle Markdown reports."
+description: "Create, verify, and update stock-index bull/bear market cycle tables using close-to-close reversal thresholds with failed-rally voiding (a 20% rebound that undercuts its trough within 180 days without beating the prior bear's peak is folded back into the bear), rally-pending-bull status (反弹（牛市待确认）) with void and bull-confirm lines, P/E valuation-vs-earnings decomposition, turning-point dates, duration, amplitude, P/E at extrema, evidence-backed causes, and explicit data-cutoff dates. Use for requests such as 指数牛熊周期表, 更新牛市/熊市历史, 判断指数是否进入牛市或熊市, 跟踪 SOX/纳指/科创板等指数周期, or maintaining existing market-cycle Markdown reports."
 ---
 
 # Index Bull/Bear Cycle Tracking
 
-建立或原地更新指数牛熊周期表。价格周期统一用收盘价确认：涨跌满 20% 当天确认转向；涨满 20% 后半年内又跌破起涨点、且没超过前一轮熊市起点的"牛市"作废成反弹，并入前一轮熊市。P/E 只用于峰谷注释、估值/盈利拆分和待定牛市的概率修正，不参与牛熊判定。
+建立或原地更新指数牛熊周期表。价格周期统一用收盘价确认：涨跌满 20% 当天触发转向观察；但熊市底部涨满 20% 后，在站上前一轮熊市起点或起涨满半年（180 天）后再创新高之前，**不提前标注“牛市”，统一标注为“反弹（牛市待确认）”**；若半年内跌破起涨点、且没超过前一轮熊市起点，该段反弹作废并入前一轮熊市。P/E 只用于峰谷注释、估值/盈利拆分和反弹转牛的概率修正，不参与牛熊判定。
 
 输出目录：`./output/monitor/`
 
@@ -55,7 +55,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 
 - 作废规则要拿本轮牛市和前一轮熊市的起点比较，所以价格序列至少覆盖到上一轮熊市的起点；最稳妥的是全历史加 `--seed-kind auto`。`bull` / `bear` 表示 CSV 首行是已知谷底 / 峰值。
 - `--guard-days` 默认 180；`0` 关闭作废，回到纯 20% 口径（仅在用户要求旧口径时使用，并在报告里写明）。
-- 输出三部分：周期表（当前牛市待定时状态写"进行中（待定）"）、作废的反弹清单、当前状态（作废线、坐实线、坐实日、反向确认线）。`--format json` 的结构是 `{params, cycles, voided_rallies, current}`，可直接喂给第 6 步 `render_cycle_html.py --cycles-json`。
+- 输出三部分：周期表（当前处于待确认阶段时周期列写“反弹”、状态写“进行中（牛市待确认）”）、作废的反弹清单、当前状态（作废线、转牛线、转牛观察日、反向确认线）。`--format json` 的结构是 `{params, cycles, voided_rallies, current}`，可直接喂给第 6 步 `render_cycle_html.py --cycles-json`。
 - 脚本只计算价格周期，不计算 P/E、原因或均值。
 - 复核原始极值价格和公式，不要只复制脚本输出。
 
@@ -63,7 +63,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 
 - 记录峰谷当日的指数级 TTM P/E；起始值、结束值和历史比较必须同源同口径。
 - 无日频观测时可在极短区间内按价格比例估算，但必须标记 `≈`、写明公式与“盈利不变”假设。
-- 有同源 P/E 序列（`date,pe` CSV）时，用拆分脚本填"估值变化 / 隐含盈利变化 / 类型"三列，并给出待定牛市的估值格：
+- 有同源 P/E 序列（`date,pe` CSV）时，用拆分脚本填"估值变化 / 隐含盈利变化 / 类型"三列，并给出当前反弹（牛市待确认）的估值格：
 
 ```bash
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py \
@@ -86,15 +86,15 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py \
 - 正文顶部同时标注“分析日期”和“行情数据截至日期”。
 - 若 20% 反转已确认，关闭上一周期，并在另一张表新增从该峰/谷回溯开始的当前周期。
 - 若有反弹被作废：从牛市表删掉那一行，熊市表把前后两段合并成一段（起点取前一段，终点取新低），并在熊市表"作废的反弹"附表里登记；牛市表序号随之重排。
-- 当前牛市待定时，牛市表加"待定牛市：坐实还是作废"一节，写三条线、结局概率（`references/methodology.md` 第 2.2 节）和估值格（第 4.2 节）；坐实后删掉这一节。
+- 当前处于 `pending`（反弹、牛市待确认）状态时，**结论与标题不得直接标成“牛市”**，统一用“反弹（牛市待确认）”或“熊市反弹”等话术；牛市表加 `## 当前反弹：能否升级为牛市` 一节，写四条线、结局概率（`references/methodology.md` 第 2.2 节）和估值格（第 4.2 节）；正式转牛坐实后删掉这一节。
 - 速览页直接从 md 抽取以下内容，格式要守住：
   - 顶部引用块里的 `> **结论：一句话结论。** 细节……`；确认线写成 `熊市确认线为 **数值**` 或 `牛市确认线为 **数值**`；
-  - 紧随其后的 `> **当前位置：最新收盘 X（YYYY-MM-DD），较本轮最高收盘 E（YYYY-MM-DD）−Y%；熊市确认线 Z，还需下跌 W%。**`（熊市中写"本轮最低收盘 … +Y%；牛市确认线 Z，还需上涨 W%"；无进行中熊市的熊市表也写当前牛市的位置）；
-  - 牛市待定时，两张表的这一行都在句号前追加 `；牛市待定：作废线 V，还需下跌 a%；坐实线 S，还需上涨 b%；坐实日 YYYY-MM-DD`；
+  - 紧随其后的 `> **当前位置：最新收盘 X（YYYY-MM-DD），较本轮最高收盘 E（YYYY-MM-DD）−Y%；熊市确认线 Z，还需下跌 W%。**`（熊市中写"本轮最低收盘 … +Y%；牛市确认线 Z，还需上涨 W%"；无进行中熊市的熊市表也写当前牛市/反弹的位置）；
+  - 处于反弹（牛市待确认）状态时，两张表的这一行都在句号前追加 `；反弹观察：作废线 V，还需下跌 a%；转牛线 S，还需上涨 b%；转牛观察日 YYYY-MM-DD`（解析器同时向后兼容旧写法 `牛市待定 / 坐实线 / 坐实日`）；
   - `## 一分钟白话速读`：3-5 条编号大白话，每条以**加粗的一句话结论**开头（≤30 字，是结论不是话题标签）。前面写判断（状态、关键线、概率/驱动），不写"新规则下表更干净"之类的元信息；含进行中周期的那张表，最后两条固定为：
-    - `**天数：本轮X市已走 N 天，历史中位数 M 天，走到约 P%。**`：N 从起点算到数据日；细节写均值、最短/最长、幅度中位数和另一方向的中位数；
+    - `**天数：本轮X市已走 N 天，历史中位数 M 天，走到约 P%。**`（处于反弹待确认时写 `**天数：本轮反弹已走 N 天，对照牛市历史中位数 M 天，走到约 P%。**`）：N 从起点算到数据日；细节写均值、最短/最长、幅度中位数和另一方向的中位数；
     - `**估值：PE TTM V 倍，低于/高于 N 年中位数 M 倍（处于 P% 分位）。**`：与第 4 步 `pe_decompose.py --percentile-years`（默认 10 年）同窗口；样本不足 N 年时写 `YYYY 年以来中位数`；没有同源序列时如实写"没有同源 PE TTM 序列，给不出历史中位数位置"，可附快照读数但不能拿别的口径冒充；
-  - 周期表保持在 `<!-- cycle-table:start -->` 与 `<!-- cycle-table:end -->` 之间，表头含 序号/起始日/终止日/持续天数/幅度/主要原因，当前周期的序号带"本轮至今"。
+  - 周期表保持在 `<!-- cycle-table:start -->` 与 `<!-- cycle-table:end -->` 之间，表头含 序号/起始日/终止日/持续天数/幅度/主要原因，当前周期的序号带"本轮至今"或"本轮反弹"。
 
 ### 6. 生成 HTML 速览页
 
@@ -113,7 +113,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.
 - `--pe-file` 传第 4 步的同源 `date,pe` 序列：页面按数据日前最新观测重算"估值："那条（默认近 10 年窗口，与 `pe_decompose.py --percentile-years` 对齐；`--percentile-years 0` 用全序列；若全样本长于窗口则在展开细节里附带全样本中位数/分位），覆盖 md 里的同名条目。"天数："那条总是由周期表重算。没有 PE 序列时保留 md 里的"估值："条；md 也没有就显示"没有同源 PE TTM 序列"。
 
 - 页面自包含（内联 SVG 图表与样式，无外部资源），离线可开，跟随浅色/深色模式。
-- 内容（自上而下）：状态卡（"牛市进行中/牛市（待定）/熊市进行中/当前没有进行中的牛市或熊市"+结论句）、当前位置条（常规：最新收盘落在确认线与本轮极值之间；牛市待定：落在作废线与坐实线之间，并写坐实日和熊市确认线）、**全历史牛熊总图**（对数坐标，蓝底牛市、红底熊市、虚线框待定牛市，指数线按牛熊着色，空心圆为作废的反弹，悬停看每段起止与幅度）、指标卡（本轮幅度与天数、牛市均值、熊市均值、确认线）、一分钟结论（md 的白话速读 + 重算的"天数："与"估值："两条，标题常显，细节可展开）、先牛后熊上下两段的历次幅度与持续天数柱状图（每段两图并排，本轮/上一轮高亮，虚线为历史均值）和明细表；右上角"牛市完整报告/熊市完整报告"各链回对应 md。
+- 内容（自上而下）：状态卡（"牛市进行中/反弹（牛市待确认）/熊市进行中/当前没有进行中的牛市或熊市"+结论句）、当前位置条（常规：最新收盘落在确认线与本轮极值之间；反弹观察：落在作废线与转牛线之间，并写转牛观察日和熊市确认线）、**全历史牛熊总图**（对数坐标，蓝底牛市、红底熊市、虚线框反弹（牛市待确认），指数线按牛熊着色，空心圆为作废的反弹，悬停看每段起止与幅度）、指标卡（本轮幅度与天数、牛市均值、熊市均值、确认线）、一分钟结论（md 的白话速读 + 重算的"天数："与"估值："两条，标题常显，细节可展开）、先牛后熊上下两段的历次幅度与持续天数柱状图（每段两图并排，本轮/上一轮高亮，虚线为历史均值）和明细表；右上角"牛市完整报告/熊市完整报告"各链回对应 md。
 - 生成后用浏览器打开看一眼：结论是否完整、总图与柱状图标签有无重叠、两个 md 链接能否打开。
 
 ### 7. 验证
@@ -133,9 +133,9 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.
 
 ## Resources
 
-- `scripts/calculate_cycles.py`：用日频收盘价、反转阈值和失败反弹作废规则识别已完成及当前牛熊周期，输出作废清单和待定/坐实状态。
-- `scripts/pe_decompose.py`：按同源 P/E 序列把每段周期拆成估值变化与隐含盈利变化，并给出待定牛市的估值格。
+- `scripts/calculate_cycles.py`：用日频收盘价、反转阈值和失败反弹作废规则识别已完成及当前牛熊周期，输出作废清单和反弹（牛市待确认）/坐实状态。
+- `scripts/pe_decompose.py`：按同源 P/E 序列把每段周期拆成估值变化与隐含盈利变化，并给出当前反弹（牛市待确认）的估值格。
 - `scripts/render_cycle_html.py`：从定稿的牛熊两份 md（可选收盘 CSV）生成一个指数一页的 HTML 速览页，含全历史牛熊总图（原地覆盖）。
-- `references/methodology.md`：确认与作废规则及取值依据、待定牛市与结局概率、P/E 拆分与估值格、均值口径、更新检查表。
+- `references/methodology.md`：确认与作废规则及取值依据、反弹（牛市待确认）与结局概率、P/E 拆分与估值格、均值口径、更新检查表。
 - `assets/monitor-index-cycle-bull-template.md`：新指数牛市表模板。
 - `assets/monitor-index-cycle-bear-template.md`：新指数熊市表模板。

@@ -279,9 +279,12 @@ def render_markdown(rows: list[dict[str, object]], cell: dict[str, object] | Non
         "| 周期 | 起始日 | 峰/谷日 | 幅度 | 起始 P/E | 结束 P/E | 估值变化 | 隐含盈利变化 | 类型 |",
         "|:--:|:--:|:--:|--:|--:|--:|--:|--:|:--:|",
     ]
-    for row in rows:
+    for idx, row in enumerate(rows):
+        is_pending = (idx == len(rows) - 1 and cell is not None
+                      and cell["stage"] == "pending" and row["kind"] == "bull")
+        label = "反弹（待确认）" if is_pending else labels[row["kind"]]
         lines.append(
-            f"| {labels[row['kind']]} | {row['start_date']} | {row['end_date']} | "
+            f"| {label} | {row['start_date']} | {row['end_date']} | "
             f"{row['return_pct']:+.2f}% | {approx(row, 'start')} | {approx(row, 'end')} | "
             f"{num(row['pe_change_pct'], '+.1f')}{'%' if row['pe_change_pct'] is not None else ''} | "
             f"{num(row['earnings_change_pct'], '+.1f')}{'%' if row['earnings_change_pct'] is not None else ''} | "
@@ -291,9 +294,13 @@ def render_markdown(rows: list[dict[str, object]], cell: dict[str, object] | Non
         lines += ["", "`≈`：P/E 观测日早于拐点日，按“拐点收盘 ÷ 观测日隐含 TTM 盈利”估算，假设期间盈利不变。"]
     if cell:
         window_label = f"{cell['percentile_years']} 年" if cell["percentile_years"] > 0 else "全样本"
+        heading = (
+            "本轮反弹（牛市待确认）的估值格："
+            if cell["stage"] == "pending" else "本轮牛市（已坐实）的估值格："
+        )
         lines += [
             "",
-            f"本轮牛市（{'待定' if cell['stage'] == 'pending' else '已坐实'}）的估值格：",
+            heading,
             f"- 低点 {cell['trough_date']} P/E {num(cell['trough_pe'], '.1f')}，"
             f"{window_label}分位 {num(cell['trough_pe_percentile'], '.1f')}%"
             f"（样本自 {cell['percentile_window_start'] or '—'}）",
