@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Render a concise, chart-backed HTML page for one index bull/bear cycle report.
+"""Render one concise, chart-backed HTML page per index from its bull and bear
+cycle reports.
 
-Reads a finished cycle Markdown report (the table between the cycle-table
-markers, the bold 结论 line, and an optional 一分钟白话速读 section) and writes
-one self-contained HTML page next to it with the same stem. Cycle reports keep
-stable file names and are updated in place, so the page is overwritten in
-place too. The page links back to the full Markdown and to the sibling
-bull/bear page.
+Reads the finished bull and bear Markdown reports (the table between the
+cycle-table markers, the bold 结论 line, the optional 一分钟白话速读 section,
+the 当前位置 line and the bear report's 作废的反弹 appendix) and writes one
+self-contained page, monitor-index-cycle-{CODE}.html, next to them: status,
+position gauge, a full-history bull/bear chart, a one-minute summary (the
+report's takeaways plus computed 天数 vs median and PE TTM vs median lines),
+per-cycle charts for bull then bear, and links back to both Markdown files. Reports keep stable names, so
+the page is overwritten in place.
 """
 from __future__ import annotations
 
@@ -15,7 +18,10 @@ import html
 import json
 import os
 import re
+import statistics
 import sys
+import warnings
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -25,6 +31,8 @@ REF_RE = re.compile(r"\s*\[[A-Z]+\d+\]")
 POSITION_RE = re.compile(r"^>\s*\*\*当前位置[：:](.+?)\*\*\s*$", re.M)
 NUM = r"[\d,]+(?:\.\d+)?"
 THRESHOLD = 0.20
+DEFAULT_GUARD_DAYS = 180
+DEFAULT_PERCENTILE_YEARS = 10
 KIND_TEXT = {"bull": "牛市", "bear": "熊市"}
 
 
@@ -134,8 +142,22 @@ def parse_position(text: str) -> dict | None:
     confirm = re.search(rf"(熊市|牛市)确认线\s*({NUM})", body)
     need = re.search(r"还需(下跌|上涨)\s*(\d+(?:\.\d+)?)%", body)
     if not (close and offset and confirm):
+        warnings.warn("当前位置行格式不完整，已跳过位置条渲染", stacklevel=2)
         return None
+    void = re.search(rf"作废线\s*({NUM})", body)
+    settle = re.search(rf"坐实线\s*({NUM})", body)
+    settle_date = re.search(r"坐实日\s*(\d{4}-\d{2}-\d{2})", body)
+    pending = None
+    if void and settle:
+        pending = {
+            "void": float(void.group(1).replace(",", "")),
+            "void_text": void.group(1),
+            "settle": float(settle.group(1).replace(",", "")),
+            "settle_text": settle.group(1),
+            "settle_date": settle_date.group(1) if settle_date else "",
+        }
     return {
+        "pending": pending,
         "close": float(close.group(1).replace(",", "")),
         "close_text": close.group(1),
         "date": close.group(2),
@@ -152,7 +174,9 @@ def parse_position(text: str) -> dict | None:
     }
 
 
-def parse_report(text: str, kind: str | None = None) -> dict:
+def parse_report(text: str, kind: str | None = None,
+                 allow_missing_table: bool = False,
+                 parse_structured: bool = True) -> dict:
     title_match = re.search(r"^# (.+)$", text, re.M)
     title = title_match.group(1).strip() if title_match else "指数牛熊周期"
     if kind is None:
@@ -166,13 +190,16 @@ def parse_report(text: str, kind: str | None = None) -> dict:
         meta[key] = found.group(1) if found else ""
 
     table = TABLE_RE.search(text)
-    if not table:
+    if table:
+        cycles, mean = parse_table(table.group(1), kind)
+        completed = [c for c in cycles if not c["current"]]
+        if mean is None and completed:
+            mean = {"days": sum(c["days"] for c in completed) / len(completed),
+                    "amp": sum(c["amp"] for c in completed) / len(completed), "note": ""}
+    elif allow_missing_table:
+        cycles, mean = [], None
+    else:
         raise ValueError("报告缺少 <!-- cycle-table:start --> … <!-- cycle-table:end --> 周期表")
-    cycles, mean = parse_table(table.group(1), kind)
-    completed = [c for c in cycles if not c["current"]]
-    if mean is None and completed:
-        mean = {"days": sum(c["days"] for c in completed) / len(completed),
-                "amp": sum(c["amp"] for c in completed) / len(completed), "note": ""}
 
     conclusion = re.search(r"^>\s*\*\*结论[：:](.+?)\*\*\s*(.*)$", text, re.M)
     takeaways: list[tuple[str, str]] = []
@@ -190,9 +217,9 @@ def parse_report(text: str, kind: str | None = None) -> dict:
     if not takeaways:
         raise ValueError("报告缺少『一分钟白话速读』小节或顶部 `> **结论：…**` 结论行")
 
-    confirm = CONFIRM_RE.search(text)
+    confirm = CONFIRM_RE.search(text) if parse_structured else None
     return {
-        "position": parse_position(text),
+        "position": parse_position(text) if parse_structured else None,
         "title": title,
         "name": name,
         "kind": kind,
@@ -202,7 +229,187 @@ def parse_report(text: str, kind: str | None = None) -> dict:
         "cycles": cycles,
         "mean": mean,
         "confirm": {"kind": confirm.group(1), "level": confirm.group(2)} if confirm else None,
+        "voided": parse_voided(text) if parse_structured else [],
     }
+
+
+# ---------------------------------------------------------------- structured json
+
+def _fmt_level(value: float) -> str:
+    return f"{value:,.2f}"
+
+
+def position_from_current(current: dict | None) -> dict | None:
+    """Build position-gauge data directly from calculate_cycles.py JSON `current`."""
+    if not current:
+        return None
+    is_bull = current["kind"] == "bull"
+    close = float(current["latest_close"])
+    extreme = float(current["extreme_close"])
+    confirm = float(current["reverse_line"])
+    pending = None
+    if (current.get("stage") == "pending"
+            and current.get("void_line") is not None
+            and current.get("settle_line") is not None):
+        void_val = float(current["void_line"])
+        settle_val = float(current["settle_line"])
+        pending = {
+            "void": void_val,
+            "void_text": _fmt_level(void_val),
+            "settle": settle_val,
+            "settle_text": _fmt_level(settle_val),
+            "settle_date": current.get("settle_date") or "",
+        }
+    return {
+        "pending": pending,
+        "close": close,
+        "close_text": _fmt_level(close),
+        "date": current["latest_date"],
+        "extreme_kind": "最高" if is_bull else "最低",
+        "extreme": extreme,
+        "extreme_text": _fmt_level(extreme),
+        "extreme_date": current["extreme_date"],
+        "offset": (close / extreme - 1.0) * 100.0 if extreme else 0.0,
+        "confirm_kind": "熊市" if is_bull else "牛市",
+        "confirm": confirm,
+        "confirm_text": _fmt_level(confirm),
+        "need_dir": "下跌" if is_bull else "上涨",
+        "need": abs((confirm / close - 1.0) * 100.0) if close else None,
+    }
+
+
+def confirm_from_current(current: dict | None) -> dict | None:
+    if not current:
+        return None
+    return {
+        "kind": "熊市" if current["kind"] == "bull" else "牛市",
+        "level": _fmt_level(float(current["reverse_line"])),
+    }
+
+
+def voided_from_json(items: list[dict] | None) -> list[dict]:
+    return [
+        {
+            "start": r["start_date"],
+            "end": r["peak_date"],
+            "days": float(r["duration_days"]),
+            "amp": float(r["return_pct"]),
+            "void": r["void_date"],
+            "peak_close": float(r["peak_close"]) if r.get("peak_close") is not None else None,
+        }
+        for r in (items or [])
+    ]
+
+
+def cycles_from_json(items: list[dict] | None, kind: str) -> tuple[list[dict], dict | None]:
+    rows = []
+    for idx, c in enumerate(items or [], start=1):
+        if c.get("kind") != kind:
+            continue
+        is_current = c.get("status") == "ongoing"
+        rows.append({
+            "seq": f"({idx}，本轮至今)" if is_current else f"({idx})",
+            "start": c["start_date"],
+            "end": c["end_date"],
+            "days": float(c["duration_days"]),
+            "amp": float(c["return_pct"]),
+            "cause": "",
+            "current": is_current,
+            "start_close": float(c["start_close"]) if c.get("start_close") is not None else None,
+            "end_close": float(c["end_close"]) if c.get("end_close") is not None else None,
+        })
+    completed = [c for c in rows if not c["current"]]
+    mean = (
+        {
+            "days": sum(c["days"] for c in completed) / len(completed),
+            "amp": sum(c["amp"] for c in completed) / len(completed),
+            "note": "",
+        }
+        if completed else None
+    )
+    return rows, mean
+
+
+def apply_cycles_data(bull: dict | None, bear: dict | None,
+                      data: dict) -> tuple[dict | None, dict | None]:
+    """Merge structured calculate_cycles.py JSON into parsed Markdown reports.
+
+    JSON is authoritative for position, pending/confirm lines, voided rallies,
+    exact turning-point closes and data_date; Markdown keeps human-authored
+    narrative (title, headline, takeaways, curated table seq & causes). When a
+    Markdown report omits the table (or only one side report exists), cycles
+    are filled directly from JSON.
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("cycles"), list):
+        raise ValueError("cycles JSON 缺少 cycles 列表")
+    base = bull or bear
+    if base is None:
+        raise ValueError("至少需要一份牛市或熊市报告")
+
+    current = data.get("current")
+    position = position_from_current(current)
+    confirm = confirm_from_current(current)
+    voided = voided_from_json(data.get("voided_rallies"))
+    latest_date = current.get("latest_date") if isinstance(current, dict) else ""
+
+    exact_closes = {
+        (c["kind"], c["start_date"], c["end_date"]): (float(c["start_close"]), float(c["end_close"]))
+        for c in data["cycles"]
+        if c.get("start_close") is not None and c.get("end_close") is not None
+    }
+    by_start = {
+        (c["kind"], c["start_date"]): (float(c["start_close"]), float(c["end_close"]))
+        for c in data["cycles"]
+        if c.get("start_close") is not None and c.get("end_close") is not None
+    }
+
+    out: dict[str, dict | None] = {"bull": bull, "bear": bear}
+    for kind in ("bull", "bear"):
+        report = out[kind]
+        json_cycles, json_mean = cycles_from_json(data["cycles"], kind)
+        if report is None:
+            if not json_cycles:
+                continue
+            report = {
+                "position": position,
+                "title": f'{base["name"]}历史{KIND_TEXT[kind]}周期',
+                "name": base["name"],
+                "kind": kind,
+                "analysis_date": base.get("analysis_date", ""),
+                "data_date": latest_date or base.get("data_date", ""),
+                "headline": base["headline"],
+                "takeaways": list(base["takeaways"]),
+                "cycles": json_cycles,
+                "mean": json_mean,
+                "confirm": confirm,
+                "voided": voided if kind == "bear" else [],
+            }
+            out[kind] = report
+            continue
+
+        report = dict(report)
+        if not report["cycles"]:
+            report["cycles"] = json_cycles
+            report["mean"] = json_mean
+        else:
+            enriched = []
+            for c in report["cycles"]:
+                row = dict(c)
+                pair = exact_closes.get((kind, row["start"], row["end"])) or by_start.get((kind, row["start"]))
+                if pair:
+                    row["start_close"], row["end_close"] = pair
+                enriched.append(row)
+            report["cycles"] = enriched
+        if position is not None:
+            report["position"] = position
+        if confirm is not None:
+            report["confirm"] = confirm
+        if latest_date:
+            report["data_date"] = latest_date
+        if kind == "bear":
+            report["voided"] = voided
+        out[kind] = report
+    return out["bull"], out["bear"]
 
 
 # ---------------------------------------------------------------- rendering
@@ -254,7 +461,8 @@ def nice_ticks(lo: float, hi: float, count: int = 4) -> list[float]:
 
 
 def bar_chart(key: str, caption: str, cycles: list[dict], mean: float | None,
-              kind: str, fmt) -> str:
+              kind: str, fmt, group: str | None = None) -> str:
+    group = group or kind
     values = [c[key] for c in cycles]
     w, h, left, right, top, bottom = 720, 210, 56, 16, 16, 30
     n = len(values)
@@ -280,15 +488,15 @@ def bar_chart(key: str, caption: str, cycles: list[dict], mean: float | None,
         x = left + step * (i + 0.5)
         y0, y1 = sorted((y(0.0), y(v)))
         cls = f"bar {kind}" + (" current" if i == focus else "")
-        bars.append(f'<rect class="{cls}" x="{x - bar_w / 2:.1f}" y="{y0:.1f}" width="{bar_w:.1f}" '
-                    f'height="{max(y1 - y0, 0.8):.1f}" rx="2"/>')
+        bars.append(f'<rect class="{cls}" data-g="{group}" data-i="{i}" x="{x - bar_w / 2:.1f}" y="{y0:.1f}" '
+                    f'width="{bar_w:.1f}" height="{max(y1 - y0, 0.8):.1f}" rx="2"/>')
         if i == focus:
             ty = y1 + 13 if v < 0 else y0 - 5
             bars.append(f'<text class="annot strong" x="{x:.1f}" y="{ty:.1f}" text-anchor="middle">{focus_label}</text>')
         if i % label_every == 0 or i == focus:
             labels.append(f'<text class="tick" x="{x:.1f}" y="{h - 8}" text-anchor="middle">{esc(c["start"][:4])}</text>')
-        hits.append(f'<rect class="hit" data-i="{i}" x="{x - step / 2:.1f}" y="{top}" width="{step:.1f}" '
-                    f'height="{h - top - bottom}"/>')
+        hits.append(f'<rect class="hit" data-g="{group}" data-i="{i}" x="{x - step / 2:.1f}" y="{top}" '
+                    f'width="{step:.1f}" height="{h - top - bottom}"/>')
     mean_line = ""
     if mean is not None:
         mean_line = (f'<line class="threshold" x1="{left}" x2="{w - right}" y1="{y(mean):.1f}" y2="{y(mean):.1f}"/>'
@@ -300,10 +508,49 @@ def bar_chart(key: str, caption: str, cycles: list[dict], mean: float | None,
             f'{"".join(bars)}{mean_line}{"".join(labels)}{"".join(hits)}</svg></figure>')
 
 
-def position_block(pos: dict | None) -> str:
+def pending_position_block(pos: dict) -> str:
+    """Pending bull: where the latest close sits between the void and settle lines."""
+    pend = pos["pending"]
+    lo, hi = pend["void"], pend["settle"]
+    w, left, right, track_y = 720, 14, 14, 34
+
+    def x(v: float) -> float:
+        frac = min(max((v - lo) / (hi - lo), 0.0), 1.0) if hi > lo else 0.5
+        return left + frac * (w - left - right)
+
+    vx, sx, lx = x(lo), x(hi), x(pos["close"])
+    latest_anchor = "end" if lx > w * 0.85 else "start" if lx < w * 0.15 else "middle"
+    settle_label = f'坐实线 {pend["settle_text"]}'
+    svg = (f'<svg viewBox="0 0 {w} 64" role="img" aria-label="最新收盘在作废线与坐实线之间的位置">'
+           f'<line class="track" x1="{left}" x2="{w - right}" y1="{track_y}" y2="{track_y}"/>'
+           f'<line class="span" x1="{vx:.1f}" x2="{lx:.1f}" y1="{track_y}" y2="{track_y}"/>'
+           f'<line class="confirm-mark bear" x1="{vx:.1f}" x2="{vx:.1f}" y1="{track_y - 10}" y2="{track_y + 10}"/>'
+           f'<line class="confirm-mark bull" x1="{sx:.1f}" x2="{sx:.1f}" y1="{track_y - 10}" y2="{track_y + 10}"/>'
+           f'<circle class="latest" cx="{lx:.1f}" cy="{track_y}" r="6"/>'
+           f'<text class="annot strong" x="{lx:.1f}" y="{track_y - 13}" text-anchor="{latest_anchor}">'
+           f'最新 {esc(pos["close_text"])}</text>'
+           f'<text class="tick confirm-text" x="{vx:.1f}" y="{track_y + 24}" text-anchor="start">'
+           f'作废线 {esc(pend["void_text"])}</text>'
+           f'<text class="tick" x="{sx:.1f}" y="{track_y + 24}" text-anchor="end">{esc(settle_label)}</text></svg>')
+    to_void = (pend["void"] / pos["close"] - 1) * 100
+    to_settle = (pend["settle"] / pos["close"] - 1) * 100
+    settle_date = f' · 坐实日 <b>{esc(pend["settle_date"])}</b>' if pend["settle_date"] else ""
+    sub = (f'{esc(pos["date"])} 收盘 · 距作废线 <b>{pct(to_void)}</b> · 距坐实线 <b>{pct(to_settle)}</b>'
+           f'{settle_date} · {pos["confirm_kind"]}确认线 {esc(pos["confirm_text"])}')
+    return (f'<div class="position pending"><div class="pos-head">{icon("flag")}'
+            f'<span class="pos-label">当前位置 · 牛市待定</span>'
+            f'<span class="pos-value">{esc(pos["close_text"])}</span>'
+            f'<span class="pos-sub">{sub}</span></div>{svg}'
+            f'<p class="pos-note">收盘跌破作废线：这段上涨作废成反弹，上一轮熊市延续；'
+            f'收盘超过坐实线，或坐实日之后再创本轮新高：坐实新牛市。</p></div>')
+
+
+def position_block(pos: dict | None, threshold: float = THRESHOLD) -> str:
     """Where the latest close sits between the running extreme and the confirm line."""
     if not pos:
         return ""
+    if pos.get("pending"):
+        return pending_position_block(pos)
     bear_line = pos["confirm_kind"] == "熊市"
     decimals = len(pos["close_text"].split(".")[1]) if "." in pos["close_text"] else 0
     fmt = lambda v: f"{v:,.{decimals}f}"
@@ -312,7 +559,7 @@ def position_block(pos: dict | None) -> str:
     else:
         # Fall back to undoing the reversal threshold on the confirm line; this
         # can be off by one in the last digit because the line itself is rounded.
-        extreme = pos["confirm"] / (1 - THRESHOLD) if bear_line else pos["confirm"] / (1 + THRESHOLD)
+        extreme = pos["confirm"] / (1 - threshold) if bear_line else pos["confirm"] / (1 + threshold)
         extreme_text = fmt(extreme)
     lo, hi = sorted((pos["confirm"], extreme))
     w, left, right, track_y = 720, 14, 14, 34
@@ -355,99 +602,434 @@ def tile(label: str, value: str, sub: str = "", extra_cls: str = "") -> str:
             f'<div class="tile-value">{value}</div><div class="tile-sub">{sub}</div></div>')
 
 
-def render_page(report: dict, md_href: str, sibling_href: str | None) -> str:
-    kind, kind_text = report["kind"], KIND_TEXT[report["kind"]]
-    cycles, mean = report["cycles"], report["mean"]
-    current = next((c for c in cycles if c["current"]), None)
-    completed = [c for c in cycles if not c["current"]]
-    last_done = completed[-1] if completed else None
+VOID_ROW_RE = re.compile(
+    r"^\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*([\d,]+)\s*\|\s*([+\-−]?[\d.]+)%\s*\|"
+    r"\s*(\d{4}-\d{2}-\d{2}|—)\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|", re.M)
 
-    if current:
-        status_cls, status_icon = kind, "trend-up" if kind == "bull" else "trend-down"
-        status_title = f"{kind_text}进行中"
+
+def parse_voided(text: str) -> list[dict]:
+    """Rows of the 作废的反弹 appendix (bear report), if present."""
+    section = next((lines for heading, lines in _sections(text).items() if "作废的反弹" in heading), None)
+    if not section:
+        return []
+    rallies = []
+    for match in VOID_ROW_RE.finditer("\n".join(section)):
+        rallies.append({"start": match.group(1), "end": match.group(2),
+                        "days": float(match.group(3).replace(",", "")),
+                        "amp": float(match.group(4).replace("−", "-")), "void": match.group(6)})
+    return rallies
+
+
+# ---------------------------------------------------------------- timeline
+
+def _day(text: str) -> date:
+    return date.fromisoformat(text[:10])
+
+
+def build_segments(bull: dict | None, bear: dict | None) -> list[dict]:
+    """Both tables' cycles in date order, each tagged with its kind."""
+    segments = []
+    for report in (bull, bear):
+        if report:
+            segments += [{**c, "kind": report["kind"]} for c in report["cycles"]]
+    segments.sort(key=lambda c: (c["start"], c["end"]))
+    return segments
+
+
+def chain_levels(segments: list[dict], anchor: float | None) -> list[tuple[float, float]]:
+    """(start, end) index level per segment, rebuilt backwards from the latest
+    extreme by undoing each amplitude. Without an anchor the last extreme is 100."""
+    levels: list[tuple[float, float]] = [(0.0, 0.0)] * len(segments)
+    end = anchor if anchor else 100.0
+    for i in range(len(segments) - 1, -1, -1):
+        start = end / (1 + segments[i]["amp"] / 100)
+        levels[i] = (start, end)
+        end = start
+    return levels
+
+
+def weekly(points: list) -> list:
+    """Last close of each ISO week (keeps the page small)."""
+    out: dict[tuple[int, int], object] = {}
+    for point in points:
+        out[point.date.isocalendar()[:2]] = point
+    return list(out.values())
+
+
+def log_ticks(lo: float, hi: float) -> list[float]:
+    import math
+    for steps in ((1, 2, 5), (1, 1.5, 2, 3, 5, 7)):
+        ticks = [m * 10 ** e for e in range(math.floor(math.log10(lo)), math.ceil(math.log10(hi)) + 1)
+                 for m in steps if lo <= m * 10 ** e <= hi]
+        if len(ticks) >= 3:
+            return ticks
+    return [lo, hi]
+
+
+def tick_label(value: float) -> str:
+    return f"{value:,.0f}" if value >= 100 else f"{value:,.1f}".rstrip("0").rstrip(".")
+
+
+def timeline_chart(segments: list[dict], position: dict | None, prices: list | None,
+                   voided: list[dict], pending: bool) -> tuple[str, list[dict]]:
+    """Full-history chart: bull/bear bands behind the index (log scale), the
+    line coloured by phase. Returns the SVG figure and voided-rally tooltip data."""
+    import math
+    if not segments:
+        return "", []
+    w, h, left, right, top, bottom = 960, 300, 58, 16, 14, 28
+    first, last_end = _day(segments[0]["start"]), _day(segments[-1]["end"])
+    latest_day = _day(position["date"]) if position else last_end
+    x0, x1 = first.toordinal(), max(last_end, latest_day).toordinal()
+
+    def x(d: date) -> float:
+        return left + (d.toordinal() - x0) / max(x1 - x0, 1) * (w - left - right)
+
+    # One polyline per segment; points are weekly closes when a price file is
+    # given, otherwise just the chained turning points.
+    if prices:
+        series = [p for p in weekly(prices) if first <= p.date] 
+        exact = {p.date: p.close for p in prices}
+        by_seg = []
+        for c in segments:
+            s, e = _day(c["start"]), _day(c["end"])
+            pts = [(s, exact.get(s))] + [(p.date, p.close) for p in series if s < p.date < e] + [(e, exact.get(e))]
+            by_seg.append([(d, v) for d, v in pts if v])
+        tail = [(_day(segments[-1]["end"]), exact.get(_day(segments[-1]["end"])))] + \
+               [(p.date, p.close) for p in series if p.date > _day(segments[-1]["end"])]
+        if prices[-1].date > tail[-1][0]:
+            tail.append((prices[-1].date, prices[-1].close))
+        source = "指数收盘（周线，取每周最后一个交易日）"
+    elif all(c.get("start_close") is not None and c.get("end_close") is not None for c in segments):
+        by_seg = [[(_day(c["start"]), c["start_close"]), (_day(c["end"]), c["end_close"])] for c in segments]
+        tail = [(_day(segments[-1]["end"]), segments[-1]["end_close"])]
+        if position and _day(position["date"]) > tail[0][0]:
+            tail.append((_day(position["date"]), position["close"]))
+        source = "峰谷收盘点位来自周期 JSON，未提供逐日收盘"
     else:
-        status_cls, status_icon = "idle", "pause"
-        status_title = f"当前没有进行中的{kind_text}"
+        anchor = position["extreme"] if position and position.get("extreme") else None
+        levels = chain_levels(segments, anchor)
+        by_seg = [[(_day(c["start"]), a), (_day(c["end"]), b)] for c, (a, b) in zip(segments, levels)]
+        tail = [(_day(segments[-1]["end"]), levels[-1][1])]
+        if position and _day(position["date"]) > tail[0][0]:
+            tail.append((_day(position["date"]), position["close"]))
+        source = ("峰谷点位按周期幅度由最新极值倒推（≈）" if anchor else "峰谷相对位置（末端 = 100）") + "，未提供逐日收盘"
+    tail = [(d, v) for d, v in tail if v]
+    values = [v for seg in by_seg for _, v in seg] + [v for _, v in tail]
+    lo, hi = min(values) * 0.92, max(values) * 1.08
+    lg_lo, lg_hi = math.log10(lo), math.log10(hi)
 
-    tiles = []
-    if current:
-        amp_ratio = f'约为历史均值的 {current["amp"] / mean["amp"] * 100:.0f}%' if mean and mean["amp"] else ""
-        day_ratio = f'约为历史均值的 {current["days"] / mean["days"] * 100:.0f}%' if mean and mean["days"] else ""
-        tiles.append(tile(f"本轮{kind_text}幅度", pct(current["amp"]),
-                          f'{esc(current["start"])} 起 · {amp_ratio}', kind))
-        tiles.append(tile("本轮已持续", days_text(current["days"]),
-                          f'至 {esc(current["end"])}（暂定极值日）· {day_ratio}'))
-    elif last_done:
-        tiles.append(tile(f"上一轮{kind_text}幅度", pct(last_done["amp"]),
-                          f'{esc(last_done["start"])} → {esc(last_done["end"])}', kind))
-        tiles.append(tile(f"上一轮{kind_text}持续", days_text(last_done["days"]),
-                          f'已于 {esc(last_done["end"])} 结束'))
-    if mean:
-        tiles.append(tile(f"历史均值（{len(completed)} 轮）", pct(mean["amp"]),
-                          f'平均持续 {days_text(mean["days"])}'))
-    if report["confirm"]:
-        tiles.append(tile(f'{report["confirm"]["kind"]}确认线', esc(report["confirm"]["level"]),
-                          "收盘触及即确认转向（close-to-close 20%）", "confirm"))
-    elif completed:
-        extreme = (max if kind == "bull" else min)(completed, key=lambda c: c["amp"])
-        tiles.append(tile(f'史上{"最大" if kind == "bull" else "最深"}一轮', pct(extreme["amp"]),
-                          f'{esc(extreme["start"])} → {esc(extreme["end"])}'))
+    def y(v: float) -> float:
+        return top + (lg_hi - math.log10(v)) / (lg_hi - lg_lo) * (h - top - bottom)
 
-    takeaways = []
-    for i, (head, detail) in enumerate(report["takeaways"], 1):
-        body = (f'<details><summary>{inline_md(head)}</summary><p>{inline_md(detail)}</p></details>'
-                if detail else f'<p class="solo">{inline_md(head)}</p>')
-        takeaways.append(f'<li><span class="num">{i}</span>{body}</li>')
+    grid = "".join(
+        f'<line class="grid" x1="{left}" x2="{w - right}" y1="{y(t):.1f}" y2="{y(t):.1f}"/>'
+        f'<text class="tick" x="{left - 6}" y="{y(t) + 4:.1f}" text-anchor="end">{tick_label(t)}</text>'
+        for t in log_ticks(lo, hi))
+    years = x1 // 365 - x0 // 365
+    step = next(s for s in (1, 2, 5, 10, 20) if years / s <= 12)
+    year_ticks = "".join(
+        f'<text class="tick" x="{x(date(yr, 1, 1)):.1f}" y="{h - 8}" text-anchor="middle">{yr}</text>'
+        f'<line class="grid faint" x1="{x(date(yr, 1, 1)):.1f}" x2="{x(date(yr, 1, 1)):.1f}" y1="{top}" y2="{h - bottom}"/>'
+        for yr in range(first.year + 1, date.fromordinal(x1).year + 1) if yr % step == 0)
 
+    bands, lines, hits = [], [], []
+    for i, (c, pts) in enumerate(zip(segments, by_seg)):
+        bx0, bx1 = x(_day(c["start"])), x(_day(c["end"]))
+        cls = c["kind"] + (" current" if c["current"] else "") + (" pending" if c["current"] and pending and c["kind"] == "bull" else "")
+        bands.append(f'<rect class="band {cls}" data-g="seg" data-i="{i}" x="{bx0:.1f}" y="{top}" '
+                     f'width="{max(bx1 - bx0, 0.8):.1f}" height="{h - top - bottom}"/>')
+        path = " ".join(f"{x(d):.1f},{y(v):.1f}" for d, v in pts)
+        lines.append(f'<polyline class="pline {c["kind"]}" points="{path}"/>')
+        hits.append(f'<rect class="hit" data-g="seg" data-i="{i}" x="{bx0:.1f}" y="{top}" '
+                    f'width="{max(bx1 - bx0, 2):.1f}" height="{h - top - bottom}"/>')
+    if len(tail) > 1:
+        lines.append(f'<polyline class="pline tail" points="{" ".join(f"{x(d):.1f},{y(v):.1f}" for d, v in tail)}"/>')
+
+    marks, void_data = [], []
+    exact_by_day = {p.date: p.close for p in prices} if prices else {}
+    for r in voided:
+        peak = exact_by_day.get(_day(r["end"])) if prices else r.get("peak_close")
+        if not peak:
+            continue
+        k = len(void_data)
+        void_data.append({"seq": "作废的反弹", "s": r["start"], "e": r["end"], "d": r["days"],
+                          "a": r["amp"], "c": f'作废日 {r["void"]}，并入所在熊市', "cur": False})
+        marks.append(f'<circle class="void-mark" cx="{x(_day(r["end"])):.1f}" cy="{y(peak):.1f}" r="3.5"/>'
+                     f'<circle class="hit" data-g="void" data-i="{k}" cx="{x(_day(r["end"])):.1f}" '
+                     f'cy="{y(peak):.1f}" r="8"/>')
+
+    latest_d, latest_v = tail[-1]
+    anchor_side = "end" if x(latest_d) > w * 0.8 else "start"
+    label_y = y(latest_v) - 9 if y(latest_v) > 30 else y(latest_v) + 18   # keep the label inside the plot
+    latest = (f'<circle class="latest" cx="{x(latest_d):.1f}" cy="{y(latest_v):.1f}" r="4.5"/>'
+              f'<text class="annot strong" x="{x(latest_d) - (8 if anchor_side == "end" else -8):.1f}" '
+              f'y="{label_y:.1f}" text-anchor="{anchor_side}">最新 {tick_label(latest_v)}</text>')
+    legend = ('<div class="legend"><span><i class="sw bull"></i>牛市</span><span><i class="sw bear"></i>熊市</span>'
+              + ('<span><i class="sw pending"></i>待定牛市</span>' if pending else "")
+              + ('<span><i class="sw void"></i>作废的反弹（并入熊市）</span>' if void_data else "")
+              + '</div>')
+    svg = (f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="全历史牛熊总图：指数对数坐标，蓝色为牛市、红色为熊市">'
+           f'{"".join(bands)}{grid}{year_ticks}{"".join(lines)}{"".join(marks)}{latest}{"".join(hits)}</svg>')
+    figure = (f'<figure class="chart timeline"><figcaption>全历史牛熊总图 · 对数坐标 · {esc(source)}</figcaption>'
+              f'{legend}{svg}</figure>')
+    return figure, void_data
+
+
+# ---------------------------------------------------------------- page
+
+def _status(bull: dict | None, bear: dict | None) -> tuple[str, str, str, dict | None]:
+    """(css class, icon, title, report that holds the running cycle)."""
+    for report in (bull, bear):
+        if report and any(c["current"] for c in report["cycles"]):
+            if report["kind"] == "bull":
+                pending = bool(report.get("position") and report["position"].get("pending"))
+                return ("bull pending", "trend-up", "牛市（待定）", report) if pending else \
+                       ("bull", "trend-up", "牛市进行中", report)
+            return "bear", "trend-down", "熊市进行中", report
+    return "idle", "pause", "当前没有进行中的牛市或熊市", bull or bear
+
+
+def _side_section(report: dict | None, kind: str, md_href: str | None) -> tuple[str, list[dict]]:
+    kind_text = KIND_TEXT[kind]
+    if not report:
+        return f'<section class="side"><h3>历次{kind_text}</h3><p class="note">缺少{kind_text}表。</p></section>', []
+    cycles, mean = report["cycles"], report["mean"]
     rows = "".join(
         f'<tr class="{"current" if c["current"] else ""}"><td>{esc(c["seq"])}</td><td>{esc(c["start"])}</td>'
         f'<td>{esc(c["end"])}</td><td>{c["days"]:,.0f}</td><td>{pct(c["amp"])}</td>'
         f'<td class="cause">{esc(c["cause"])}</td></tr>' for c in reversed(cycles))
-
+    completed = [c for c in cycles if not c["current"]]
+    mean_text = (f'均值（{len(completed)} 轮已完成）{pct(mean["amp"])} · {days_text(mean["days"])}' if mean else "")
+    link = f' · <a href="{md_href}">完整{kind_text}报告</a>' if md_href else ""
     data = [{"seq": c["seq"], "s": c["start"], "e": c["end"], "d": c["days"], "a": c["amp"],
              "c": c["cause"], "cur": c["current"]} for c in cycles]
-    payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    other = "熊市" if kind == "bull" else "牛市"
-    verdict_sub = ("" if report["headline"].rstrip("。") == status_title
-                   else f'<div class="verdict-sub">{inline_md(report["headline"])}</div>')
-    sibling = (f'<a class="md-link" href="{sibling_href}">{icon("swap")}看{other}表</a>'
-               if sibling_href else "")
-    current_note = ("<p class=\"note\">本轮终止日为截至数据日的暂定极值日，尚未确认最终峰/谷，不计入历史均值。</p>"
-                    if current else "")
+    html_ = f"""<section class="side {kind}">
+    <h3>历次{kind_text} <span class="h-sub">{mean_text}{link}</span></h3>
+    <div class="pair">
+    {bar_chart("amp", f"每轮{kind_text}幅度（收盘价）", cycles, mean["amp"] if mean else None, kind,
+               lambda v: f"{v:+.0f}%".replace("-", "−"), kind)}
+    {bar_chart("days", f"每轮{kind_text}持续天数（自然日）", cycles, mean["days"] if mean else None, kind,
+               lambda v: f"{v:,.0f}", kind)}
+    </div>
+    <details class="table-view"><summary>全部 {len(cycles)} 轮{kind_text}明细（新→旧）</summary>
+      <table><thead><tr><th>序号</th><th>起始日</th><th>终止日</th><th>天数</th><th>幅度</th><th>主要原因</th></tr></thead>
+      <tbody>{rows}</tbody></table></details>
+  </section>"""
+    return html_, data
+
+
+# ---------------------------------------------------------------- computed takeaways
+
+COMPUTED_PREFIXES = ("天数", "估值")
+
+
+def days_takeaway(lead: dict | None, other: dict | None, pending: bool) -> tuple[str, str] | None:
+    """Running cycle's length against the median of completed cycles of the same kind."""
+    current = next((c for c in lead["cycles"] if c["current"]), None) if lead else None
+    completed = [c for c in lead["cycles"] if not c["current"]] if lead else []
+    if not current or not completed:
+        return None
+    kind_text = KIND_TEXT[lead["kind"]]
+    days = [c["days"] for c in completed]
+    med_days = statistics.median(days)
+    # Elapsed = start → data date; the table's own count stops at the tentative extreme.
+    elapsed = current["days"]
+    if lead.get("data_date"):
+        elapsed = max(elapsed, (_day(lead["data_date"]) - _day(current["start"])).days)
+    ratio = elapsed / med_days if med_days else 0.0
+    if ratio < 1:
+        head = (f'天数：本轮{kind_text}已走 {days_text(elapsed)}，历史中位数 {days_text(med_days)}，'
+                f'{"只" if ratio < 0.5 else ""}走到约 {ratio * 100:.0f}%。')
+    else:
+        head = (f'天数：本轮{kind_text}已走 {days_text(elapsed)}，超过历史中位数 '
+                f'{days_text(med_days)}（约 {ratio:.1f} 倍）。')
+    detail = ""
+    if elapsed != current["days"]:
+        detail = (f'从 {current["start"]} 起算到数据日；到暂定极值日 {current["end"]} 为 '
+                  f'{days_text(current["days"])}（周期表口径）。')
+    detail += (f'{len(completed)} 轮已完成{kind_text}：天数中位数 {days_text(med_days)}、均值 '
+              f'{days_text(sum(days) / len(days))}，最短 {days_text(min(days))}、最长 {days_text(max(days))}；'
+              f'幅度中位数 {pct(statistics.median(c["amp"] for c in completed))}，本轮（至暂定极值）{pct(current["amp"])}。')
+    other_done = [c for c in other["cycles"] if not c["current"]] if other else []
+    if other_done:
+        detail += (f'对照：{KIND_TEXT[other["kind"]]}中位数 {days_text(statistics.median(c["days"] for c in other_done))}、'
+                   f'{pct(statistics.median(c["amp"] for c in other_done))}。')
+    if pending:
+        detail += "本轮是待定牛市：若收盘跌破作废线，这段天数并回上一轮熊市。"
+    return head, detail
+
+
+PE_MISSING = ("估值：没有同源 PE TTM 序列，给不出历史中位数位置。",
+              "生成页面时用 --pe-file 传入同一指数、同一口径的 PE TTM 序列（date,pe）即可补上这一条。")
+
+
+def pe_takeaway(pe: list | None, as_of: str, source: str | None,
+                percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> tuple[str, str] | None:
+    """Latest P/E TTM against the trailing ``percentile_years`` median/percentile
+    (aligned with pe_decompose.py; ``percentile_years=0`` uses the full series)."""
+    cutoff = _day(as_of) if as_of else None
+    all_points = sorted(
+        ((d, v) for d, v in (pe or []) if cutoff is None or d <= cutoff),
+        key=lambda item: item[0],
+    )
+    if not all_points:
+        return None
+    obs_day, latest = all_points[-1]
+    if percentile_years > 0:
+        window_start = obs_day - timedelta(days=round(percentile_years * 365.25))
+        points = [(d, v) for d, v in all_points if d >= window_start]
+    else:
+        points = all_points
+    if len(points) < 20:
+        return None
+    values = [v for _, v in points]
+    q1, med, q3 = statistics.quantiles(values, n=4)
+    rank = sum(v < latest for v in values) / len(values) * 100
+    start = points[0][0]
+    trimmed = percentile_years > 0 and len(points) < len(all_points)
+    window_label = f"{percentile_years} 年" if trimmed else f"{start.year} 年以来"
+    if abs(latest / med - 1) <= 0.02:
+        where = f"接近 {window_label}中位数 {med:.1f} 倍"
+    else:
+        where = f'{"低于" if latest < med else "高于"} {window_label}中位数 {med:.1f} 倍'
+    head = f"估值：PE TTM {latest:.1f} 倍，{where}（处于 {rank:.0f}% 分位）。"
+    full_note = ""
+    if trimmed:
+        all_values = [v for _, v in all_points]
+        full_med = statistics.median(all_values)
+        full_rank = sum(v < latest for v in all_values) / len(all_values) * 100
+        full_note = (f'全样本自 {all_points[0][0].isoformat()} 起中位数 {full_med:.1f} 倍'
+                     f'（{full_rank:.0f}% 分位）；')
+    detail = (f'{source + "，" if source else ""}{start.isoformat()} 至 {obs_day.isoformat()} 共 {len(values)} 个观测，'
+              f'四分位区间 {q1:.1f}–{q3:.1f} 倍；{full_note}最新观测 {obs_day.isoformat()}。PE 只作估值参考，不参与牛熊判定。')
+    return head, detail
+
+
+def merge_takeaways(items: list[tuple[str, str]], computed: dict[str, tuple[str, str]]) -> list[tuple[str, str]]:
+    """Report takeaways headed 天数… / 估值… are replaced in place by the computed lines
+    (a report line without a computed counterpart is kept); computed lines the report
+    lacks are appended, and a missing 估值 line falls back to PE_MISSING."""
+    left = dict(computed)
+    merged, seen = [], set()
+    for head, detail in items:
+        prefix = next((p for p in COMPUTED_PREFIXES if head.startswith(p)), None)
+        if prefix:
+            seen.add(prefix)
+        if prefix is None or prefix not in computed:
+            merged.append((head, detail))
+        elif prefix in left:
+            merged.append(left.pop(prefix))
+    merged += [left[p] for p in COMPUTED_PREFIXES if p in left]
+    if "估值" not in computed and "估值" not in seen:
+        merged.append(PE_MISSING)
+    return merged
+
+
+def _threshold_text(threshold: float) -> str:
+    pct_val = threshold * 100
+    return f"{pct_val:.0f}%" if abs(pct_val - round(pct_val)) < 1e-9 else f"{pct_val:.2f}".rstrip("0").rstrip(".") + "%"
+
+
+def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bear_href: str | None,
+                prices: list | None = None, pe: list | None = None, pe_source: str | None = None,
+                threshold: float = THRESHOLD, guard_days: int = DEFAULT_GUARD_DAYS,
+                percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> str:
+    base = bull or bear
+    if base is None:
+        raise ValueError("至少需要一份牛市或熊市报告")
+    status_cls, status_icon, status_title, lead = _status(bull, bear)
+    position = (lead or base).get("position") or next(
+        (r["position"] for r in (bull, bear) if r and r.get("position")), None)
+    pending = bool(position and position.get("pending"))
+    current = next((c for c in lead["cycles"] if c["current"]), None) if lead else None
+
+    tiles = []
+    if current:
+        kind_text, mean = KIND_TEXT[lead["kind"]], lead["mean"]
+        ratio = (f' · 约为均值的 {current["amp"] / mean["amp"] * 100:.0f}%' if mean and mean["amp"] else "")
+        tiles.append(tile(f"本轮{kind_text}幅度", pct(current["amp"]), f'{esc(current["start"])} 起{ratio}',
+                          lead["kind"]))
+        tiles.append(tile("本轮已持续", days_text(current["days"]), f'至 {esc(current["end"])}（暂定极值日）'))
+    for report in (bull, bear):
+        if report and report["mean"]:
+            n = len([c for c in report["cycles"] if not c["current"]])
+            tiles.append(tile(f'{KIND_TEXT[report["kind"]]}均值（{n} 轮）', pct(report["mean"]["amp"]),
+                              f'平均持续 {days_text(report["mean"]["days"])}', report["kind"]))
+    thresh_text = _threshold_text(threshold)
+    confirm = (lead or base)["confirm"]
+    if confirm:
+        tiles.append(tile(f'{confirm["kind"]}确认线', esc(confirm["level"]),
+                          f"收盘触及即确认转向（close-to-close {thresh_text}）", "confirm"))
+
+    computed = {}
+    pe_item = pe_takeaway(pe, (lead or base)["data_date"], pe_source,
+                          percentile_years=percentile_years)
+    if pe_item:
+        computed["估值"] = pe_item
+    other = bear if lead is bull else bull
+    days_item = days_takeaway(lead, other, pending)
+    if days_item:
+        computed["天数"] = days_item
+    takeaways = []
+    for i, (head, detail) in enumerate(merge_takeaways((lead or base)["takeaways"], computed), 1):
+        body = (f'<details><summary>{inline_md(head)}</summary><p>{inline_md(detail)}</p></details>'
+                if detail else f'<p class="solo">{inline_md(head)}</p>')
+        takeaways.append(f'<li><span class="num">{i}</span>{body}</li>')
+
+    voided = (bear or {}).get("voided") or (bull or {}).get("voided") or []
+    segments = build_segments(bull, bear)
+    timeline, void_data = timeline_chart(segments, position, prices, voided, pending)
+    bull_html, bull_data = _side_section(bull, "bull", bull_href)
+    bear_html, bear_data = _side_section(bear, "bear", bear_href)
+    seg_data = [{"seq": f'{KIND_TEXT[c["kind"]]} {c["seq"]}', "s": c["start"], "e": c["end"], "d": c["days"],
+                 "a": c["amp"], "c": c["cause"], "cur": c["current"]} for c in segments]
+    payload = json.dumps({"bull": bull_data, "bear": bear_data, "seg": seg_data, "void": void_data},
+                         ensure_ascii=False).replace("</", "<\\/")
+    headline = (lead or base)["headline"]
+    verdict_sub = ("" if headline.rstrip("。") == status_title
+                   else f'<div class="verdict-sub">{inline_md(headline)}</div>')
+    links = "".join(f'<a class="md-link" href="{h_}">{icon("doc")}{label}</a>'
+                    for h_, label in ((bull_href, "牛市完整报告"), (bear_href, "熊市完整报告")) if h_)
+    guard_label = "半年" if guard_days == DEFAULT_GUARD_DAYS else f"{guard_days} 天"
+    eyebrow_void = f" · {guard_label}内失败的反弹作废" if guard_days > 0 else " · 未启用失败反弹作废"
+    footer_void = (
+        f"涨满 {thresh_text} 后{guard_label}内跌破起涨点、且没超过前一轮熊市起点的牛市作废并入熊市；"
+        if guard_days > 0 else ""
+    )
+    void_note = (f'<p class="note">熊市里涨满 {thresh_text} 但{guard_label}内又跌破起涨点、且没超过熊市起点的反弹已作废、并入熊市'
+                 f'（共 {len(voided)} 段，图中空心圆标出见顶位置）。</p>' if voided and guard_days > 0 else "")
+    dates = [r["data_date"] for r in (bull, bear) if r and r["data_date"]]
+    analysis = [r["analysis_date"] for r in (bull, bear) if r and r["analysis_date"]]
 
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(report["name"])} {kind_text}周期速览 {esc(report["analysis_date"])}</title>
+<title>{esc(base["name"])} 牛熊周期速览 {esc(max(analysis, default=""))}</title>
 <style>{CSS}</style></head>
 <body><main>
-<p class="eyebrow">指数牛熊周期速览 · 收盘价 close-to-close 20% 反转确认</p>
+<p class="eyebrow">指数牛熊周期速览 · 收盘价 close-to-close {thresh_text} 反转确认{eyebrow_void}</p>
 <section class="panel">
   <header class="panel-head">
-    <div><h1>{esc(report["name"])} · 历史{kind_text}周期</h1>
-    <p class="meta">分析 {esc(report["analysis_date"])} · 数据截至 {esc(report["data_date"])}</p></div>
-    <div class="links">{sibling}<a class="md-link" href="{md_href}">{icon("doc")}查看完整报告</a></div>
+    <div><h1>{esc(base["name"])} · 牛熊周期</h1>
+    <p class="meta">分析 {esc(max(analysis, default="—"))} · 数据截至 {esc(max(dates, default="—"))}</p></div>
+    <div class="links">{links}</div>
   </header>
   <div class="verdict {status_cls}">
     <div class="verdict-icon">{icon(status_icon, 30)}</div>
     <div><div class="verdict-title">{status_title}</div>
     {verdict_sub}</div>
   </div>
-  {position_block(report.get("position"))}
+  {position_block(position, threshold=threshold)}
+  {timeline}
+  {void_note}
   <div class="tiles">{"".join(tiles)}</div>
   <h3>一分钟结论</h3>
   <ol class="takeaways">{"".join(takeaways)}</ol>
-  <h3>历次{kind_text}对比</h3>
-  <div class="charts">
-    {bar_chart("amp", f"每轮{kind_text}幅度（收盘价）", cycles, mean["amp"] if mean else None, kind, lambda v: f"{v:+.0f}%".replace("-", "−"))}
-    {bar_chart("days", f"每轮{kind_text}持续天数（自然日）", cycles, mean["days"] if mean else None, kind, lambda v: f"{v:,.0f}")}
-  </div>
-  {current_note}
-  <details class="table-view"><summary>全部 {len(cycles)} 轮{kind_text}明细（新→旧）</summary>
-    <table><thead><tr><th>序号</th><th>起始日</th><th>终止日</th><th>天数</th><th>幅度</th><th>主要原因</th></tr></thead>
-    <tbody>{rows}</tbody></table></details>
+  <div class="sides">{bull_html}{bear_html}</div>
+  <p class="note">本轮终止日为截至数据日的暂定极值日，尚未确认最终峰/谷，不计入历史均值。</p>
 </section>
-<footer>口径：指数收盘价 close-to-close 反转 20% 确认牛熊；持续天数为自然日；P/E 只作估值注释，不参与判定。原因、估值与来源见完整报告。<br>
+<footer>口径：指数收盘价 close-to-close 反转 {thresh_text} 确认牛熊；{footer_void}持续天数为自然日；P/E 只作估值注释，不参与判定。原因、估值与来源见完整报告。<br>
 本表为公开数据的客观整理与周期统计，不构成投资建议。</footer>
 </main><div id="tip" role="tooltip"></div>
 <script type="application/json" id="cycle-data">{payload}</script>
@@ -477,7 +1059,9 @@ background:color-mix(in srgb,var(--neutral) 9%,transparent)}
 .verdict.bear{border-color:var(--bear);background:color-mix(in srgb,var(--bear) 9%,transparent)}
 .verdict-icon{color:var(--muted)}.bull .verdict-icon{color:var(--bull)}.bear .verdict-icon{color:var(--crit-ink)}
 .verdict-title{font-size:20px;font-weight:650}.verdict-sub{color:var(--muted);font-size:14px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.verdict.pending{border-left-style:dashed}
+.position.pending{border-style:dashed}.pos-note{margin:2px 0 8px;font-size:12px;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .tile{padding:12px 14px;border:1px solid var(--line);border-radius:10px}
 .tile-label{font-size:13px;color:var(--muted)}.tile-value{font-size:26px;font-weight:650;line-height:1.3}
 .tile.bull .tile-value{color:var(--bull)}.tile.bear .tile-value{color:var(--crit-ink)}
@@ -507,6 +1091,23 @@ display:flex;align-items:center;justify-content:center;margin-top:2px}
 .bar.hover{stroke:var(--text);stroke-width:1.5}
 .hit{fill:transparent;cursor:crosshair}
 .note{font-size:13px;color:var(--muted);margin:8px 0 0}
+.timeline{margin:4px 0 6px}.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:2px 0 4px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+.sw.bull{background:color-mix(in srgb,var(--bull) 22%,var(--surface));border:1.5px solid var(--bull)}
+.sw.bear{background:color-mix(in srgb,var(--bear) 22%,var(--surface));border:1.5px solid var(--bear)}
+.sw.pending{background:transparent;border:1.5px dashed var(--bull)}
+.sw.void{border-radius:50%;background:var(--surface);border:1.5px solid var(--text)}
+.band.bull{fill:color-mix(in srgb,var(--bull) 11%,transparent)}.band.bear{fill:color-mix(in srgb,var(--bear) 11%,transparent)}
+.band.current{fill-opacity:1}.band.pending{fill:color-mix(in srgb,var(--bull) 6%,transparent);stroke:var(--bull);stroke-dasharray:3 3;stroke-width:1}
+.band.hover{fill-opacity:1;stroke:var(--text);stroke-width:1}
+.grid.faint{stroke-opacity:.5}
+.pline{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}.pline.bull{stroke:var(--bull)}.pline.bear{stroke:var(--bear)}
+.pline.tail{stroke:var(--muted);stroke-dasharray:4 3}
+.void-mark{fill:var(--surface);stroke:var(--text);stroke-width:1.5}
+.sides{display:grid;gap:10px;margin-top:6px}.side h3{margin-bottom:6px}.side+.side{border-top:1px solid var(--line);padding-top:4px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.h-sub{font-size:13px;font-weight:400;color:var(--muted)}.h-sub a{color:inherit}
+@media (max-width:900px){.pair{grid-template-columns:1fr}}
 .table-view{margin-top:16px;font-size:14px}.table-view summary{cursor:pointer;color:var(--muted)}
 table{border-collapse:collapse;margin-top:8px;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
@@ -523,13 +1124,15 @@ const DATA = JSON.parse(document.getElementById('cycle-data').textContent);
 const tip = document.getElementById('tip');
 const pct = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + '%';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const marked = (g, i) => document.querySelectorAll(`.bar[data-g="${g}"][data-i="${i}"], .band[data-g="${g}"][data-i="${i}"]`);
 document.querySelectorAll('.hit').forEach(el => {
-  const i = +el.dataset.i;
+  const g = el.dataset.g, i = +el.dataset.i;
   el.addEventListener('mouseenter', () => {
-    const d = DATA[i];
-    document.querySelectorAll('.bar').forEach((b, k) => b.classList.toggle('hover', k % DATA.length === i));
+    const d = (DATA[g] || [])[i];
+    if (!d) return;
+    marked(g, i).forEach(b => b.classList.add('hover'));
     tip.innerHTML = `<b>${esc(d.seq)}${d.cur ? '（进行中）' : ''}</b><br>${esc(d.s)} → ${esc(d.e)}<br>` +
-      `${d.d.toLocaleString()} 天 · ${pct(d.a)}` + (d.c ? `<br><span style="opacity:.75">${esc(d.c)}</span>` : '');
+      `${Math.round(d.d).toLocaleString()} 天 · ${pct(d.a)}` + (d.c ? `<br><span style="opacity:.75">${esc(d.c)}</span>` : '');
     tip.style.display = 'block';
   });
   el.addEventListener('mousemove', e => {
@@ -538,7 +1141,7 @@ document.querySelectorAll('.hit').forEach(el => {
   });
   el.addEventListener('mouseleave', () => {
     tip.style.display = 'none';
-    document.querySelectorAll('.bar.hover').forEach(b => b.classList.remove('hover'));
+    document.querySelectorAll('.hover').forEach(b => b.classList.remove('hover'));
   });
 });
 """
@@ -560,26 +1163,97 @@ def sibling_report(path: Path, kind: str) -> Path:
                           else path.name.replace(f"{a}-", f"{b}-", 1))
 
 
+def combined_path(path: Path, kind: str) -> Path:
+    """monitor-index-cycle-bull-SOX.md -> monitor-index-cycle-SOX.html"""
+    name = (path.name.replace(f"-{kind}-", "-", 1) if f"-{kind}-" in path.name
+            else path.name.replace(f"{kind}-", "", 1))
+    return path.with_name(name).with_suffix(".html")
+
+
 def href(target: Path, out: Path) -> str:
     return quote(os.path.relpath(target.resolve(), out.resolve().parent).replace(os.sep, "/"))
 
 
 def run(argv: list[str]) -> Path:
     parser = argparse.ArgumentParser(
-        description="Render a concise HTML page (status, tiles, cycle charts, Markdown link) "
-                    "for one finished bull or bear cycle report.")
+        description="Render one HTML page per index from its bull and bear cycle reports: status, "
+                    "position gauge, full-history bull/bear chart, per-cycle charts and Markdown links.")
     parser.add_argument("--report", required=True,
-                        help="monitor-index-cycle-{bull|bear}-{CODE}.md (stable name, updated in place)")
-    parser.add_argument("--output", help="HTML path (default: the report path with .html, overwritten in place)")
+                        help="either monitor-index-cycle-{bull|bear}-{CODE}.md; the sibling table is found automatically")
+    parser.add_argument("--cycles-json",
+                        help="optional JSON output from calculate_cycles.py --format json; supplies structured "
+                             "position/pending/confirm lines, voided rallies, exact turning closes and params "
+                             "without relying on Markdown regexes")
+    parser.add_argument("--prices-file",
+                        help="optional date,close CSV of the same index; draws the real weekly line and "
+                             "marks voided rallies (otherwise turning points are chained from the tables)")
+    parser.add_argument("--pe-file",
+                        help="optional date,pe CSV of the same index (same source and method); adds the "
+                             "PE TTM vs historical-median takeaway")
+    parser.add_argument("--pe-column", default="pe", help="P/E column in --pe-file (default: pe)")
+    parser.add_argument("--pe-source", help="source label for the P/E series, e.g. 'StockCheck SOX.GI 周度'")
+    parser.add_argument("--percentile-years", type=int, default=DEFAULT_PERCENTILE_YEARS,
+                        help="trailing years for P/E median/percentile window, aligned with pe_decompose.py "
+                             "(default: 10; 0 = full series)")
+    parser.add_argument("--threshold", type=float, default=None,
+                        help="close-to-close reversal threshold used in the reports (default: cycles JSON params or 0.20)")
+    parser.add_argument("--guard-days", type=int, default=None,
+                        help="failed-rally guard days used in the reports (default: cycles JSON params or 180; 0 = disabled)")
+    parser.add_argument("--output", help="HTML path (default: monitor-index-cycle-{CODE}.html next to the reports)")
     args = parser.parse_args(argv)
 
+    cycles_data = None
+    if args.cycles_json:
+        cycles_data = json.loads(Path(args.cycles_json).read_text(encoding="utf-8"))
+
+    use_json = cycles_data is not None
     report_path = Path(args.report)
-    report = parse_report(report_path.read_text(encoding="utf-8"), kind_from_path(report_path))
-    out = Path(args.output) if args.output else report_path.with_suffix(".html")
-    sibling_md = sibling_report(report_path, report["kind"])
-    sibling_href = href(sibling_md.with_suffix(".html"), out) if sibling_md.exists() else None
+    kind = kind_from_path(report_path)
+    first = parse_report(report_path.read_text(encoding="utf-8"), kind,
+                         allow_missing_table=use_json, parse_structured=not use_json)
+    kind = first["kind"]
+    sibling_md = sibling_report(report_path, kind)
+    has_sibling = sibling_md.exists() and sibling_md != report_path
+    second = (parse_report(sibling_md.read_text(encoding="utf-8"), "bear" if kind == "bull" else "bull",
+                           allow_missing_table=use_json, parse_structured=not use_json)
+              if has_sibling else None)
+    bull, bear = (first, second) if kind == "bull" else (second, first)
+    bull_md, bear_md = (report_path, sibling_md) if kind == "bull" else (sibling_md, report_path)
+    has_bull_md = bull is not None
+    has_bear_md = bear is not None
+    if use_json:
+        bull, bear = apply_cycles_data(bull, bear, cycles_data)
+    out = Path(args.output) if args.output else combined_path(report_path, kind)
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    prices = None
+    if args.prices_file:
+        from calculate_cycles import load_prices
+        prices = load_prices(Path(args.prices_file))
+    pe = None
+    if args.pe_file:
+        from pe_decompose import load_pe
+        series = load_pe(Path(args.pe_file), pe_column=args.pe_column)
+        pe = list(zip(series.dates, series.values))
+
+    json_params = cycles_data.get("params", {}) if isinstance(cycles_data, dict) else {}
+    threshold = args.threshold if args.threshold is not None else float(json_params.get("threshold", THRESHOLD))
+    guard_days = args.guard_days if args.guard_days is not None else int(json_params.get("guard_days", DEFAULT_GUARD_DAYS))
+
+    if not 0 < threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    if guard_days < 0:
+        raise ValueError("guard-days must be zero or positive")
+    if args.percentile_years < 0:
+        raise ValueError("percentile-years must be zero or positive")
+
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_page(report, href(report_path, out), sibling_href), encoding="utf-8")
+    out.write_text(render_page(bull, bear,
+                               href(bull_md, out) if has_bull_md else None,
+                               href(bear_md, out) if has_bear_md else None,
+                               prices, pe, args.pe_source,
+                               threshold=threshold, guard_days=guard_days,
+                               percentile_years=args.percentile_years), encoding="utf-8")
     return out
 
 

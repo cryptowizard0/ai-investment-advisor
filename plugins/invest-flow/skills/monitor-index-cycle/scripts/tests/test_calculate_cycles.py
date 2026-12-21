@@ -2,14 +2,56 @@ import csv
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from calculate_cycles import PricePoint, detect_cycles, load_prices  # noqa: E402
+from calculate_cycles import (  # noqa: E402
+    PricePoint,
+    detect,
+    detect_cycles,
+    load_prices,
+    render_markdown,
+)
+
+# Wind SOX.GI bull/bear table supplied by the user (2000-01-03..2025-10-21):
+# kind, start, end, calendar days, amplitude rounded to whole percent.
+SOX_REFERENCE = [
+    ("bear", "2000-03-10", "2002-10-09", 943, -84),
+    ("bull", "2002-10-09", "2002-11-27", 49, 78),
+    ("bear", "2002-11-27", "2003-02-07", 72, -32),
+    ("bull", "2003-02-07", "2004-01-12", 339, 115),
+    ("bear", "2004-01-12", "2004-09-08", 240, -37),
+    ("bull", "2004-09-08", "2006-01-27", 506, 56),
+    ("bear", "2006-01-27", "2006-07-21", 175, -30),
+    ("bull", "2006-07-21", "2007-07-17", 361, 42),
+    ("bear", "2007-07-17", "2008-11-20", 492, -69),
+    ("bull", "2008-11-20", "2010-04-26", 522, 134),
+    ("bear", "2010-04-26", "2010-08-31", 127, -23),
+    ("bull", "2010-08-31", "2011-02-17", 170, 54),
+    ("bear", "2011-02-17", "2011-08-19", 183, -31),
+    ("bull", "2011-08-19", "2012-03-26", 220, 35),
+    ("bear", "2012-03-26", "2012-07-17", 113, -20),
+    ("bull", "2012-07-17", "2015-06-01", 1049, 112),
+    ("bear", "2015-06-01", "2016-02-11", 255, -25),
+    ("bull", "2016-02-11", "2018-03-12", 760, 159),
+    ("bear", "2018-03-12", "2018-12-24", 287, -26),
+    ("bull", "2018-12-24", "2020-02-19", 422, 85),
+    ("bear", "2020-02-19", "2020-03-18", 28, -35),
+    ("bull", "2020-03-18", "2021-12-27", 649, 214),
+    ("bear", "2021-12-27", "2022-10-14", 291, -46),
+    ("bull", "2022-10-14", "2024-07-10", 635, 173),
+    ("bear", "2024-07-10", "2025-04-08", 272, -40),
+    ("bull", "2025-04-08", "2025-10-20", 195, 93),
+]
+
+
+def series(*closes: float, start: date = date(2026, 1, 1), step: int = 1) -> list[PricePoint]:
+    return [PricePoint(start + timedelta(days=i * step), c) for i, c in enumerate(closes)]
 
 
 class DetectCyclesTests(unittest.TestCase):
@@ -80,6 +122,137 @@ class DetectCyclesTests(unittest.TestCase):
         self.assertEqual((bull.kind, bull.status), ("bull", "ongoing"))
         self.assertEqual(bull.start_date, date(2026, 1, 2))
         self.assertAlmostEqual(bull.return_pct, 20.0)
+
+
+class FailedRallyVoidTests(unittest.TestCase):
+    def test_bull_undercutting_its_trough_is_voided_and_bear_resumes(self):
+        # Bear 100 -> 60, rally +21.7% to 73, then 59 undercuts 60 while only
+        # 19.2% off the rally peak (no 20% bear confirmation needed).
+        result = detect(series(100, 60, 73, 59), seed_kind="bear")
+
+        self.assertEqual(len(result.cycles), 1)
+        bear = result.cycles[0]
+        self.assertEqual((bear.kind, bear.status), ("bear", "ongoing"))
+        self.assertEqual((bear.start_close, bear.end_close), (100, 59))
+        self.assertEqual(len(result.voided), 1)
+        rally = result.voided[0]
+        self.assertEqual((rally.start_close, rally.peak_close), (60, 73))
+        self.assertEqual(rally.void_date, date(2026, 1, 4))
+
+    def test_rally_voided_after_new_bear_was_confirmed(self):
+        # 75 -> 59 confirms a bear from 75 (-21.3%) and undercuts 60 on the
+        # same close; the next leg lower must not leave a 60 -> 75 bull behind.
+        result = detect(series(100, 60, 75, 61, 59, 55), seed_kind="bear")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear"])
+        self.assertEqual(result.cycles[0].end_close, 55)
+        self.assertEqual(result.cycles[0].start_close, 100)
+        self.assertEqual(len(result.voided), 1)
+
+    def test_rally_voided_when_undercut_comes_after_bear_confirmation(self):
+        result = detect(series(100, 60, 75, 60, 59), seed_kind="bear")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear"])
+        self.assertEqual(result.voided[0].void_date, date(2026, 1, 5))
+
+    def test_nested_failed_rallies_cascade_void_on_same_day(self):
+        # Bear 100 -> 60, Rally1 60 -> 80, Bear2 80 -> 62 (>60), Rally2 62 -> 75,
+        # then a single close at 58 undercuts both 62 and 60 on 2026-01-06.
+        result = detect(series(100, 60, 80, 62, 75, 58), seed_kind="bear")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear"])
+        self.assertEqual((result.cycles[0].start_close, result.cycles[0].end_close), (100, 58))
+        self.assertEqual(len(result.voided), 2)
+        self.assertEqual(
+            [(r.start_close, r.peak_close, r.void_date) for r in result.voided],
+            [(60, 80, date(2026, 1, 6)), (62, 75, date(2026, 1, 6))],
+        )
+
+    def test_rally_lasting_past_guard_is_protected(self):
+        # Peak reached 200 days after the trough: a real (if weak) bull, so the
+        # undercut at 59 (only 19.2% off the peak) leaves it running.
+        result = detect(series(100, 60, 73, 59, step=200), seed_kind="bear")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear", "bull"])
+        self.assertEqual(result.cycles[-1].status, "ongoing")
+        self.assertEqual(result.current.stage, "confirmed")
+        self.assertEqual(result.voided, [])
+
+    def test_rally_beating_prior_bear_peak_is_protected(self):
+        result = detect(series(100, 60, 105, 59), seed_kind="bear")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear", "bull", "bear"])
+        self.assertEqual(result.voided, [])
+
+    def test_bears_are_never_voided(self):
+        # A bear that bounces above its starting peak just completes normally.
+        result = detect(series(50, 100, 79, 101), seed_kind="bull")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bull", "bear", "bull"])
+        self.assertEqual(result.voided, [])
+
+    def test_guard_zero_keeps_plain_twenty_percent_rule(self):
+        result = detect(series(100, 60, 73, 59), seed_kind="bear", guard_days=0)
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear", "bull"])
+        self.assertEqual(result.current.stage, "confirmed")
+        self.assertEqual(result.voided, [])
+
+    def test_pending_bull_reports_void_settle_and_bear_lines(self):
+        result = detect(series(100, 60, 73, 70), seed_kind="bear")
+
+        current = result.current
+        self.assertEqual((current.kind, current.stage), ("bull", "pending"))
+        self.assertEqual(current.void_line, 60)
+        self.assertEqual(current.settle_line, 100)
+        self.assertEqual(current.settle_date, date(2026, 1, 2) + timedelta(days=180))
+        self.assertAlmostEqual(current.reverse_line, 73 * 0.8)
+        self.assertEqual(current.latest.close, 70)
+        self.assertIn("进行中（待定）", render_markdown(result))
+        self.assertIn("作废线 60.00", render_markdown(result))
+
+    def test_bull_above_prior_peak_is_confirmed(self):
+        current = detect(series(100, 60, 110, 105), seed_kind="bear").current
+
+        self.assertEqual((current.kind, current.stage), ("bull", "confirmed"))
+        self.assertIsNone(current.void_line)
+
+    def test_to_dict_includes_detection_params(self):
+        payload = detect(series(100, 60, 75), threshold=0.25, seed_kind="bear", guard_days=120).to_dict()
+
+        self.assertEqual(payload["params"], {"threshold": 0.25, "guard_days": 120})
+
+
+class SoxReferenceRegressionTests(unittest.TestCase):
+    def test_matches_wind_reference_table_row_by_row(self):
+        points = load_prices(FIXTURES / "sox_close_2000_2025.csv")
+
+        result = detect(points, threshold=0.20, seed_kind="auto", guard_days=180)
+
+        # The first leg is the seed bull from the first January 2000 low.
+        got = [
+            (c.kind, c.start_date.isoformat(), c.end_date.isoformat(),
+             c.duration_days, round(c.return_pct))
+            for c in result.cycles[1:]
+        ]
+        self.assertEqual(got, SOX_REFERENCE)
+        self.assertEqual(len(result.voided), 14)
+        completed = [c for c in result.cycles[1:] if c.status == "completed"]
+        bulls = [c for c in completed if c.kind == "bull"]
+        bears = [c for c in completed if c.kind == "bear"]
+        self.assertEqual(round(sum(c.duration_days for c in bulls) / len(bulls)), 474)
+        self.assertEqual(round(sum(c.return_pct for c in bulls) / len(bulls)), 105)
+        self.assertEqual(round(sum(c.duration_days for c in bears) / len(bears)), 268)
+        self.assertEqual(round(sum(c.return_pct for c in bears) / len(bears)), -38)
+
+    def test_any_guard_between_169_and_361_days_gives_same_table(self):
+        points = load_prices(FIXTURES / "sox_close_2000_2025.csv")
+        baseline = detect(points, guard_days=180).cycles
+
+        for guard in (169, 270, 361):
+            self.assertEqual(detect(points, guard_days=guard).cycles, baseline, guard)
+        self.assertNotEqual(detect(points, guard_days=120).cycles, baseline)
+        self.assertNotEqual(detect(points, guard_days=362).cycles, baseline)
 
 
 class LoadPricesTests(unittest.TestCase):
