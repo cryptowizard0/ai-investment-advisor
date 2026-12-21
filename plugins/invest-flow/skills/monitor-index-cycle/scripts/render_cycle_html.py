@@ -145,8 +145,8 @@ def parse_position(text: str) -> dict | None:
         warnings.warn("当前位置行格式不完整，已跳过位置条渲染", stacklevel=2)
         return None
     void = re.search(rf"作废线\s*({NUM})", body)
-    settle = re.search(rf"坐实线\s*({NUM})", body)
-    settle_date = re.search(r"坐实日\s*(\d{4}-\d{2}-\d{2})", body)
+    settle = re.search(rf"(?:转牛线|坐实线)\s*({NUM})", body)
+    settle_date = re.search(r"(?:转牛观察日|坐实日)\s*(\d{4}-\d{2}-\d{2})", body)
     pending = None
     if void and settle:
         pending = {
@@ -520,8 +520,8 @@ def pending_position_block(pos: dict) -> str:
 
     vx, sx, lx = x(lo), x(hi), x(pos["close"])
     latest_anchor = "end" if lx > w * 0.85 else "start" if lx < w * 0.15 else "middle"
-    settle_label = f'坐实线 {pend["settle_text"]}'
-    svg = (f'<svg viewBox="0 0 {w} 64" role="img" aria-label="最新收盘在作废线与坐实线之间的位置">'
+    settle_label = f'转牛线 {pend["settle_text"]}'
+    svg = (f'<svg viewBox="0 0 {w} 64" role="img" aria-label="最新收盘在作废线与转牛线之间的位置">'
            f'<line class="track" x1="{left}" x2="{w - right}" y1="{track_y}" y2="{track_y}"/>'
            f'<line class="span" x1="{vx:.1f}" x2="{lx:.1f}" y1="{track_y}" y2="{track_y}"/>'
            f'<line class="confirm-mark bear" x1="{vx:.1f}" x2="{vx:.1f}" y1="{track_y - 10}" y2="{track_y + 10}"/>'
@@ -534,15 +534,15 @@ def pending_position_block(pos: dict) -> str:
            f'<text class="tick" x="{sx:.1f}" y="{track_y + 24}" text-anchor="end">{esc(settle_label)}</text></svg>')
     to_void = (pend["void"] / pos["close"] - 1) * 100
     to_settle = (pend["settle"] / pos["close"] - 1) * 100
-    settle_date = f' · 坐实日 <b>{esc(pend["settle_date"])}</b>' if pend["settle_date"] else ""
-    sub = (f'{esc(pos["date"])} 收盘 · 距作废线 <b>{pct(to_void)}</b> · 距坐实线 <b>{pct(to_settle)}</b>'
+    settle_date = f' · 转牛观察日 <b>{esc(pend["settle_date"])}</b>' if pend["settle_date"] else ""
+    sub = (f'{esc(pos["date"])} 收盘 · 距作废线 <b>{pct(to_void)}</b> · 距转牛线 <b>{pct(to_settle)}</b>'
            f'{settle_date} · {pos["confirm_kind"]}确认线 {esc(pos["confirm_text"])}')
     return (f'<div class="position pending"><div class="pos-head">{icon("flag")}'
-            f'<span class="pos-label">当前位置 · 牛市待定</span>'
+            f'<span class="pos-label">当前位置 · 反弹观察</span>'
             f'<span class="pos-value">{esc(pos["close_text"])}</span>'
             f'<span class="pos-sub">{sub}</span></div>{svg}'
-            f'<p class="pos-note">收盘跌破作废线：这段上涨作废成反弹，上一轮熊市延续；'
-            f'收盘超过坐实线，或坐实日之后再创本轮新高：坐实新牛市。</p></div>')
+            f'<p class="pos-note">收盘跌破作废线：反弹结束，上一轮熊市延续；'
+            f'收盘超过转牛线，或转牛观察日后再创本轮新高：确认升级为新牛市。</p></div>')
 
 
 def position_block(pos: dict | None, threshold: float = THRESHOLD) -> str:
@@ -766,7 +766,7 @@ def timeline_chart(segments: list[dict], position: dict | None, prices: list | N
               f'<text class="annot strong" x="{x(latest_d) - (8 if anchor_side == "end" else -8):.1f}" '
               f'y="{label_y:.1f}" text-anchor="{anchor_side}">最新 {tick_label(latest_v)}</text>')
     legend = ('<div class="legend"><span><i class="sw bull"></i>牛市</span><span><i class="sw bear"></i>熊市</span>'
-              + ('<span><i class="sw pending"></i>待定牛市</span>' if pending else "")
+              + ('<span><i class="sw pending"></i>反弹（牛市待确认）</span>' if pending else "")
               + ('<span><i class="sw void"></i>作废的反弹（并入熊市）</span>' if void_data else "")
               + '</div>')
     svg = (f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="全历史牛熊总图：指数对数坐标，蓝色为牛市、红色为熊市">'
@@ -784,7 +784,7 @@ def _status(bull: dict | None, bear: dict | None) -> tuple[str, str, str, dict |
         if report and any(c["current"] for c in report["cycles"]):
             if report["kind"] == "bull":
                 pending = bool(report.get("position") and report["position"].get("pending"))
-                return ("bull pending", "trend-up", "牛市（待定）", report) if pending else \
+                return ("bull pending", "trend-up", "反弹（牛市待确认）", report) if pending else \
                        ("bull", "trend-up", "牛市进行中", report)
             return "bear", "trend-down", "熊市进行中", report
     return "idle", "pause", "当前没有进行中的牛市或熊市", bull or bear
@@ -831,6 +831,7 @@ def days_takeaway(lead: dict | None, other: dict | None, pending: bool) -> tuple
     if not current or not completed:
         return None
     kind_text = KIND_TEXT[lead["kind"]]
+    run_label = "反弹" if pending and lead["kind"] == "bull" else kind_text
     days = [c["days"] for c in completed]
     med_days = statistics.median(days)
     # Elapsed = start → data date; the table's own count stops at the tentative extreme.
@@ -838,7 +839,14 @@ def days_takeaway(lead: dict | None, other: dict | None, pending: bool) -> tuple
     if lead.get("data_date"):
         elapsed = max(elapsed, (_day(lead["data_date"]) - _day(current["start"])).days)
     ratio = elapsed / med_days if med_days else 0.0
-    if ratio < 1:
+    if pending and lead["kind"] == "bull":
+        if ratio < 1:
+            head = (f'天数：本轮{run_label}已走 {days_text(elapsed)}，对照{kind_text}历史中位数 '
+                    f'{days_text(med_days)}，{"只" if ratio < 0.5 else ""}走到约 {ratio * 100:.0f}%。')
+        else:
+            head = (f'天数：本轮{run_label}已走 {days_text(elapsed)}，超过{kind_text}历史中位数 '
+                    f'{days_text(med_days)}（约 {ratio:.1f} 倍）。')
+    elif ratio < 1:
         head = (f'天数：本轮{kind_text}已走 {days_text(elapsed)}，历史中位数 {days_text(med_days)}，'
                 f'{"只" if ratio < 0.5 else ""}走到约 {ratio * 100:.0f}%。')
     else:
@@ -856,7 +864,7 @@ def days_takeaway(lead: dict | None, other: dict | None, pending: bool) -> tuple
         detail += (f'对照：{KIND_TEXT[other["kind"]]}中位数 {days_text(statistics.median(c["days"] for c in other_done))}、'
                    f'{pct(statistics.median(c["amp"] for c in other_done))}。')
     if pending:
-        detail += "本轮是待定牛市：若收盘跌破作废线，这段天数并回上一轮熊市。"
+        detail += "当前仅按反弹计，尚未确认新牛市：若收盘跌破作废线，这段天数并回上一轮熊市。"
     return head, detail
 
 
@@ -956,7 +964,8 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
 
     tiles = []
     if current:
-        kind_text, mean = KIND_TEXT[lead["kind"]], lead["mean"]
+        kind_text = "反弹" if pending and lead["kind"] == "bull" else KIND_TEXT[lead["kind"]]
+        mean = lead["mean"]
         ratio = (f' · 约为均值的 {current["amp"] / mean["amp"] * 100:.0f}%' if mean and mean["amp"] else "")
         tiles.append(tile(f"本轮{kind_text}幅度", pct(current["amp"]), f'{esc(current["start"])} 起{ratio}',
                           lead["kind"]))
@@ -1004,7 +1013,7 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
     guard_label = "半年" if guard_days == DEFAULT_GUARD_DAYS else f"{guard_days} 天"
     eyebrow_void = f" · {guard_label}内失败的反弹作废" if guard_days > 0 else " · 未启用失败反弹作废"
     footer_void = (
-        f"涨满 {thresh_text} 后{guard_label}内跌破起涨点、且没超过前一轮熊市起点的牛市作废并入熊市；"
+        f"涨满 {thresh_text} 后{guard_label}内跌破起涨点、且没超过前一轮熊市起点的反弹作废并入熊市；"
         if guard_days > 0 else ""
     )
     void_note = (f'<p class="note">熊市里涨满 {thresh_text} 但{guard_label}内又跌破起涨点、且没超过熊市起点的反弹已作废、并入熊市'

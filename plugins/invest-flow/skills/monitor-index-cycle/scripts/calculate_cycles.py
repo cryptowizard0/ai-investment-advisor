@@ -366,12 +366,14 @@ def render_markdown(result: CycleResult) -> str:
     ]
     for cycle in result.cycles:
         confirmed = cycle.confirmed_date.isoformat() if cycle.confirmed_date else "—"
+        label = labels[cycle.kind]
         status = statuses[cycle.status]
         if (cycle.status == "ongoing" and result.current
                 and result.current.stage == "pending"):
-            status = "进行中（待定）"
+            label = "反弹"
+            status = "进行中（牛市待确认）"
         lines.append(
-            f"| {labels[cycle.kind]} | {cycle.start_date.isoformat()} | "
+            f"| {label} | {cycle.start_date.isoformat()} | "
             f"{cycle.end_date.isoformat()} | {cycle.duration_days} | "
             f"{cycle.return_pct:+.2f}% | {status} | {confirmed} |"
         )
@@ -397,19 +399,21 @@ def render_markdown(result: CycleResult) -> str:
         latest = current.latest
         lines += ["", f"当前状态（截至 {latest.date.isoformat()}，最新收盘 {latest.close:,.2f}）："]
         if current.kind == "bull":
-            stage = "待定" if current.stage == "pending" else "已坐实"
-            lines.append(
-                f"- 牛市（{stage}），{current.start.date.isoformat()} 起，本轮最高收盘 "
-                f"{current.extreme.close:,.2f}（{current.extreme.date.isoformat()}）"
-            )
             if current.stage == "pending":
                 lines += [
-                    f"- 作废线 {current.void_line:,.2f}：收盘跌破即作废成反弹，前一轮熊市延续"
+                    f"- 反弹（牛市待确认），{current.start.date.isoformat()} 起，本轮最高收盘 "
+                    f"{current.extreme.close:,.2f}（{current.extreme.date.isoformat()}）",
+                    f"- 作废线 {current.void_line:,.2f}：收盘跌破即反弹作废，前一轮熊市延续"
                     f"（距最新 {(current.void_line / latest.close - 1) * 100:+.2f}%）",
-                    f"- 坐实线 {current.settle_line:,.2f}：收盘超过即坐实新牛市"
+                    f"- 转牛线 {current.settle_line:,.2f}：收盘超过即确认升级为新牛市"
                     f"（距最新 {(current.settle_line / latest.close - 1) * 100:+.2f}%）",
-                    f"- 坐实日 {current.settle_date.isoformat()}：此后再创本轮新高也算坐实",
+                    f"- 转牛观察日 {current.settle_date.isoformat()}：此后再创本轮新高也确认升级为新牛市",
                 ]
+            else:
+                lines.append(
+                    f"- 牛市（已坐实），{current.start.date.isoformat()} 起，本轮最高收盘 "
+                    f"{current.extreme.close:,.2f}（{current.extreme.date.isoformat()}）"
+                )
             lines.append(
                 f"- 熊市确认线 {current.reverse_line:,.2f}"
                 f"（距最新 {(current.reverse_line / latest.close - 1) * 100:+.2f}%）"

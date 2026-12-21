@@ -208,8 +208,13 @@ class FailedRallyVoidTests(unittest.TestCase):
         self.assertEqual(current.settle_date, date(2026, 1, 2) + timedelta(days=180))
         self.assertAlmostEqual(current.reverse_line, 73 * 0.8)
         self.assertEqual(current.latest.close, 70)
-        self.assertIn("进行中（待定）", render_markdown(result))
-        self.assertIn("作废线 60.00", render_markdown(result))
+        md = render_markdown(result)
+        self.assertIn("| 反弹 |", md)
+        self.assertIn("进行中（牛市待确认）", md)
+        self.assertIn("反弹（牛市待确认）", md)
+        self.assertIn("作废线 60.00", md)
+        self.assertIn("转牛线 100.00", md)
+        self.assertIn("转牛观察日", md)
 
     def test_bull_above_prior_peak_is_confirmed(self):
         current = detect(series(100, 60, 110, 105), seed_kind="bear").current
