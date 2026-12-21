@@ -11,6 +11,8 @@ BULL = """# 测试指数（TST）历史牛市周期
 > **分析日期：2026-07-30；市场数据截至 2026-07-29 收盘（美东时间）。**
 >
 > **结论：当前仍是第（5）轮牛市。** 最新收盘较峰值回撤 **9.78%**。当前熊市确认线为 **21,675.12** 点。
+>
+> **当前位置：最新收盘 24,442.94（2026-07-29），较本轮最高收盘 27,093.90（2026-06-02）−9.78%；熊市确认线 21,675.12，还需下跌 11.32%。**
 
 ## 一分钟白话速读
 
@@ -58,6 +60,22 @@ class ParseTests(unittest.TestCase):
         heads = [h for h, _ in report["takeaways"]]
         self.assertEqual(heads, ["牛市还在，回调不到一成。", "红绿灯：离熊市线还远。"])
 
+    def test_current_position_line(self) -> None:
+        pos = rh.parse_report(BULL)["position"]
+        self.assertEqual((pos["close"], pos["date"]), (24442.94, "2026-07-29"))
+        self.assertEqual((pos["extreme"], pos["extreme_date"]), (27093.90, "2026-06-02"))
+        self.assertAlmostEqual(pos["offset"], -9.78)
+        self.assertEqual((pos["confirm_kind"], pos["confirm"]), ("熊市", 21675.12))
+        self.assertEqual((pos["need_dir"], pos["need"]), ("下跌", 11.32))
+        # Extreme price is optional; without it the gauge undoes the 20% threshold.
+        short = BULL.replace("较本轮最高收盘 27,093.90（2026-06-02）−9.78%", "较本轮最高收盘 −9.78%")
+        pos = rh.parse_report(short)["position"]
+        self.assertIsNone(pos["extreme"])
+        self.assertIn("本轮最高收盘 27,093.90", rh.position_block(pos))
+        # Absent line → no position block.
+        self.assertIsNone(rh.parse_report(BULL.replace("当前位置", "其他"))["position"])
+        self.assertEqual(rh.position_block(None), "")
+
     def test_takeaways_fall_back_to_conclusion_sentences(self) -> None:
         text = BULL.replace("## 一分钟白话速读", "## 其他")
         text = text.replace("1. **牛市还在", "牛市还在").replace("2. **红绿灯**", "红绿灯")
@@ -92,6 +110,8 @@ class RenderTests(unittest.TestCase):
             self.assertIn("牛市进行中", page)
             self.assertIn("本轮", page)
             self.assertIn("21,675.12", page)
+            self.assertIn("当前位置", page)
+            self.assertIn("最新 24,442.94", page)
             self.assertNotIn("https://", page)
 
             bear.write_text(BEAR_LEGACY.replace(

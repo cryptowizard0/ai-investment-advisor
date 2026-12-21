@@ -3,6 +3,8 @@
 > **分析日期：{{ANALYSIS_DATE}}；市场数据截至 {{MARKET_DATA_DATE}} 收盘。**
 >
 > **结论：{{ONE_LINE_CONCLUSION}}** {{CONCLUSION_DETAIL，含"当前牛市确认线为 **数值**"；若无进行中熊市则写"当前熊市确认线为 **数值**"}}
+>
+> **当前位置：最新收盘 {{LATEST_CLOSE}}（{{MARKET_DATA_DATE}}），较本轮{{最低/最高}}收盘 {{RUNNING_EXTREME}}（{{EXTREME_DATE}}）{{OFFSET_PCT}}；{{牛市/熊市}}确认线 {{CONFIRM_LEVEL}}，还需{{上涨/下跌}} {{DISTANCE_PCT}}。**
 
 ## 一分钟白话速读
 

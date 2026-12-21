@@ -22,6 +22,9 @@ from urllib.parse import quote
 TABLE_RE = re.compile(r"<!--\s*cycle-table:start\s*-->(.*?)<!--\s*cycle-table:end\s*-->", re.S)
 CONFIRM_RE = re.compile(r"(熊市|牛市)确认线[为是]?\s*\*\*([\d,]+(?:\.\d+)?)\*\*")
 REF_RE = re.compile(r"\s*\[[A-Z]+\d+\]")
+POSITION_RE = re.compile(r"^>\s*\*\*当前位置[：:](.+?)\*\*\s*$", re.M)
+NUM = r"[\d,]+(?:\.\d+)?"
+THRESHOLD = 0.20
 KIND_TEXT = {"bull": "牛市", "bear": "熊市"}
 
 
@@ -117,6 +120,38 @@ def parse_table(block: str, kind: str) -> tuple[list[dict], dict | None]:
     return cycles, mean
 
 
+def parse_position(text: str) -> dict | None:
+    """Parse the optional `> **当前位置：最新收盘 X（YYYY-MM-DD），较本轮最高收盘 E（YYYY-MM-DD）−Y%；
+    熊市确认线 Z，还需下跌 W%。**` line (the extreme price/date are optional).
+    Returns None when absent or incomplete."""
+    line = POSITION_RE.search(text)
+    if not line:
+        return None
+    body = line.group(1)
+    close = re.search(rf"最新收盘\s*({NUM})\s*[（(](\d{{4}}-\d{{2}}-\d{{2}})[)）]", body)
+    offset = re.search(rf"较本轮(最高|最低)收盘\s*(?:({NUM})\s*(?:[（(](\d{{4}}-\d{{2}}-\d{{2}})[)）])?\s*)?"
+                       r"([+\-−]?\d+(?:\.\d+)?)%", body)
+    confirm = re.search(rf"(熊市|牛市)确认线\s*({NUM})", body)
+    need = re.search(r"还需(下跌|上涨)\s*(\d+(?:\.\d+)?)%", body)
+    if not (close and offset and confirm):
+        return None
+    return {
+        "close": float(close.group(1).replace(",", "")),
+        "close_text": close.group(1),
+        "date": close.group(2),
+        "extreme_kind": offset.group(1),
+        "extreme": float(offset.group(2).replace(",", "")) if offset.group(2) else None,
+        "extreme_text": offset.group(2) or "",
+        "extreme_date": offset.group(3) or "",
+        "offset": float(offset.group(4).replace("−", "-")),
+        "confirm_kind": confirm.group(1),
+        "confirm": float(confirm.group(2).replace(",", "")),
+        "confirm_text": confirm.group(2),
+        "need_dir": need.group(1) if need else "",
+        "need": float(need.group(2)) if need else None,
+    }
+
+
 def parse_report(text: str, kind: str | None = None) -> dict:
     title_match = re.search(r"^# (.+)$", text, re.M)
     title = title_match.group(1).strip() if title_match else "指数牛熊周期"
@@ -157,6 +192,7 @@ def parse_report(text: str, kind: str | None = None) -> dict:
 
     confirm = CONFIRM_RE.search(text)
     return {
+        "position": parse_position(text),
         "title": title,
         "name": name,
         "kind": kind,
@@ -264,6 +300,56 @@ def bar_chart(key: str, caption: str, cycles: list[dict], mean: float | None,
             f'{"".join(bars)}{mean_line}{"".join(labels)}{"".join(hits)}</svg></figure>')
 
 
+def position_block(pos: dict | None) -> str:
+    """Where the latest close sits between the running extreme and the confirm line."""
+    if not pos:
+        return ""
+    bear_line = pos["confirm_kind"] == "熊市"
+    decimals = len(pos["close_text"].split(".")[1]) if "." in pos["close_text"] else 0
+    fmt = lambda v: f"{v:,.{decimals}f}"
+    if pos["extreme"] is not None:
+        extreme, extreme_text = pos["extreme"], pos["extreme_text"]
+    else:
+        # Fall back to undoing the reversal threshold on the confirm line; this
+        # can be off by one in the last digit because the line itself is rounded.
+        extreme = pos["confirm"] / (1 - THRESHOLD) if bear_line else pos["confirm"] / (1 + THRESHOLD)
+        extreme_text = fmt(extreme)
+    lo, hi = sorted((pos["confirm"], extreme))
+    w, left, right, track_y = 720, 14, 14, 34
+
+    def x(v: float) -> float:
+        frac = min(max((v - lo) / (hi - lo), 0.0), 1.0) if hi > lo else 1.0
+        return left + frac * (w - left - right)
+
+    cx, ex, lx = x(pos["confirm"]), x(extreme), x(pos["close"])
+    line_cls = "bear" if bear_line else "bull"
+    extreme_label = f'本轮{pos["extreme_kind"]}收盘 {extreme_text}' + (
+        f'（{pos["extreme_date"]}）' if pos["extreme_date"] else "")
+    confirm_label = f'{pos["confirm_kind"]}确认线 {pos["confirm_text"]}'
+
+    def end_label(xv: float, label: str, cls: str) -> str:
+        anchor = "start" if xv < w / 2 else "end"
+        return f'<text class="tick {cls}" x="{xv:.1f}" y="{track_y + 24}" text-anchor="{anchor}">{esc(label)}</text>'
+
+    latest_anchor = "end" if lx > w * 0.85 else "start" if lx < w * 0.15 else "middle"
+    svg = (f'<svg viewBox="0 0 {w} 64" role="img" aria-label="最新收盘在确认线与本轮极值之间的位置">'
+           f'<line class="track" x1="{left}" x2="{w - right}" y1="{track_y}" y2="{track_y}"/>'
+           f'<line class="span" x1="{min(lx, ex):.1f}" x2="{max(lx, ex):.1f}" y1="{track_y}" y2="{track_y}"/>'
+           f'<line class="confirm-mark {line_cls}" x1="{cx:.1f}" x2="{cx:.1f}" y1="{track_y - 10}" y2="{track_y + 10}"/>'
+           f'<line class="extreme-mark" x1="{ex:.1f}" x2="{ex:.1f}" y1="{track_y - 8}" y2="{track_y + 8}"/>'
+           f'<circle class="latest" cx="{lx:.1f}" cy="{track_y}" r="6"/>'
+           f'<text class="annot strong" x="{lx:.1f}" y="{track_y - 13}" text-anchor="{latest_anchor}">'
+           f'最新 {esc(pos["close_text"])}</text>'
+           f'{end_label(cx, confirm_label, "confirm-text")}{end_label(ex, extreme_label, "")}</svg>')
+    need = (f' · 距{pos["confirm_kind"]}确认线还需{pos["need_dir"]} <b>{pos["need"]:.2f}%</b>'
+            if pos["need"] is not None else "")
+    offset = f'{pos["offset"]:+.2f}%'.replace("-", "−")
+    return (f'<div class="position"><div class="pos-head">{icon("flag")}<span class="pos-label">当前位置</span>'
+            f'<span class="pos-value">{esc(pos["close_text"])}</span>'
+            f'<span class="pos-sub">{esc(pos["date"])} 收盘 · 较本轮{pos["extreme_kind"]}收盘 <b>{offset}</b>{need}</span></div>'
+            f'{svg}</div>')
+
+
 def tile(label: str, value: str, sub: str = "", extra_cls: str = "") -> str:
     return (f'<div class="tile {extra_cls}"><div class="tile-label">{label}</div>'
             f'<div class="tile-value">{value}</div><div class="tile-sub">{sub}</div></div>')
@@ -347,6 +433,7 @@ def render_page(report: dict, md_href: str, sibling_href: str | None) -> str:
     <div><div class="verdict-title">{status_title}</div>
     {verdict_sub}</div>
   </div>
+  {position_block(report.get("position"))}
   <div class="tiles">{"".join(tiles)}</div>
   <h3>一分钟结论</h3>
   <ol class="takeaways">{"".join(takeaways)}</ol>
@@ -395,6 +482,14 @@ background:color-mix(in srgb,var(--neutral) 9%,transparent)}
 .tile-label{font-size:13px;color:var(--muted)}.tile-value{font-size:26px;font-weight:650;line-height:1.3}
 .tile.bull .tile-value{color:var(--bull)}.tile.bear .tile-value{color:var(--crit-ink)}
 .tile.confirm{border-style:dashed}.tile-sub{font-size:13px;color:var(--muted)}
+.position{margin:0 0 14px;padding:12px 14px 4px;border:1px solid var(--line);border-radius:10px}
+.pos-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}.pos-head .icon{color:var(--muted);align-self:center}
+.pos-label{font-size:13px;color:var(--muted)}.pos-value{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+.pos-sub{font-size:13px;color:var(--muted)}.pos-sub b{color:var(--text);font-weight:600}
+.position>svg{width:100%;height:auto;display:block;overflow:visible}
+.track{stroke:var(--line);stroke-width:6;stroke-linecap:round}.span{stroke:var(--neutral);stroke-width:6;stroke-linecap:round;opacity:.55}
+.confirm-mark{stroke-width:2;stroke-dasharray:3 3}.confirm-mark.bear{stroke:var(--bear)}.confirm-mark.bull{stroke:var(--bull)}
+.extreme-mark{stroke:var(--muted);stroke-width:2}.latest{fill:var(--text);stroke:var(--surface);stroke-width:2}
 h3{font-size:16px;margin:22px 0 10px}
 .takeaways{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .takeaways li{display:flex;gap:10px;align-items:flex-start}
