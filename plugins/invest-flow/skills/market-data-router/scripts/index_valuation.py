@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Shared index valuation series: one cache, one percentile definition.
+
+Both monitor-index-cycle and monitor-index-valuation read index-level
+valuation multiples (TTM P/E, P/B) from the cache this script maintains and
+rank them with ``windowed_percentile`` so the same series, date and window
+always give the same percentile in every report.
+
+Cache layout (default ``output/cache/market-data/index-valuation/``):
+
+    {CODE}-pe.csv      date,pe
+    {CODE}-pb.csv      date,pb
+    {CODE}.meta.json   source, caliber, frequency, per-metric coverage
+
+Percentile definition (shared, do not fork):
+    share of observations in the window strictly below the value, x 100;
+    window = the ``years`` before ``end`` (``years <= 0`` = full history);
+    fewer than MIN_OBSERVATIONS observations -> no percentile.
+
+Subcommands:
+    fetch   pull StockCheck weekly P/E and P/B for one or more index codes
+    import  register a self-built series (e.g. SOX 整体法) into the cache
+    show    print current value and 5/10-year percentiles from the cache
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import csv
+import json
+import sys
+import urllib.request
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Sequence
+
+MIN_OBSERVATIONS = 20
+DAYS_PER_YEAR = 365.25
+DEFAULT_CACHE_DIR = Path("output/cache/market-data/index-valuation")
+DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y")
+
+STOCKCHECK_URL = "https://www.getstockcheck.com/en/index/{symbol}/"
+STOCKCHECK_MARKER = "__SSG_CHART__ = "
+STOCKCHECK_SYMBOLS = {"SOX": "SOX.GI", "NDX": "NDX.GI", "SPX": "SPX.GI"}
+STOCKCHECK_METRICS = ("pe", "pb")
+STOCKCHECK_CALIBER = "供应商指数级，聚合公式未公开"
+USER_AGENT = "Mozilla/5.0 (compatible; index-valuation-cache/1.0)"
+
+METRIC_LABELS = {"pe": "TTM P/E", "pb": "P/B", "ps": "TTM P/S"}
+
+
+# --------------------------------------------------------------------------
+# Series and percentile (shared definition)
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Series:
+    dates: list[date]
+    values: list[float]
+
+    def __post_init__(self) -> None:
+        if len(self.dates) != len(self.values):
+            raise ValueError("dates and values must have the same length")
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def latest(self, on_or_before: date | None = None) -> tuple[date, float] | None:
+        """Latest observation on or before ``on_or_before`` (default: last)."""
+        if not self.dates:
+            return None
+        if on_or_before is None:
+            return self.dates[-1], self.values[-1]
+        index = bisect.bisect_right(self.dates, on_or_before) - 1
+        if index < 0:
+            return None
+        return self.dates[index], self.values[index]
+
+
+def parse_date(value: str) -> date:
+    cleaned = value.strip()
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(cleaned, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"unsupported date: {value!r}")
+
+
+def percentile_rank(value: float, values: Sequence[float]) -> float:
+    """Share of ``values`` strictly below ``value``, in percent."""
+    if not values:
+        raise ValueError("cannot rank against an empty sample")
+    return sum(1 for item in values if item < value) / len(values) * 100.0
+
+
+def window_start(end: date, years: float) -> date | None:
+    """Nominal first day of a trailing ``years`` window (None = full history)."""
+    if years <= 0:
+        return None
+    return end - timedelta(days=round(years * DAYS_PER_YEAR))
+
+
+def window_values(series: Series, end: date, years: float,
+                  include_end: bool = True) -> tuple[list[date], list[float]]:
+    """Observations in the trailing window ending at ``end``.
+
+    ``include_end`` keeps an observation dated exactly ``end`` (use True for
+    "where is the latest reading", False for "what was known before ``end``").
+    """
+    start = window_start(end, years)
+    lo = 0 if start is None else bisect.bisect_left(series.dates, start)
+    hi = (bisect.bisect_right if include_end else bisect.bisect_left)(series.dates, end)
+    return series.dates[lo:hi], series.values[lo:hi]
+
+
+@dataclass(frozen=True)
+class Ranked:
+    percentile: float
+    window_start: date  # first observation actually used
+    observations: int
+    truncated: bool  # sample is shorter than the requested window
+
+
+def windowed_percentile(value: float, series: Series, end: date, years: float,
+                        include_end: bool = True) -> Ranked | None:
+    """Percentile of ``value`` within the trailing window (None if too short)."""
+    dates, values = window_values(series, end, years, include_end)
+    if len(values) < MIN_OBSERVATIONS:
+        return None
+    nominal = window_start(end, years)
+    truncated = nominal is not None and series.dates[0] > nominal
+    return Ranked(percentile_rank(value, values), dates[0], len(values), truncated)
+
+
+def window_label(years: float, ranked: Ranked | None = None) -> str:
+    """Human label: '10 年', '全样本', or 'YYYY 年以来' when the sample is short."""
+    if years <= 0:
+        return "全样本"
+    if ranked is not None and ranked.truncated:
+        return f"{ranked.window_start.year} 年以来"
+    return f"{years:g} 年"
+
+
+# --------------------------------------------------------------------------
+# CSV / metadata I/O
+# --------------------------------------------------------------------------
+
+
+def load_series(path: Path, column: str | None = None,
+                as_of: date | None = None) -> Series:
+    """Load ``date,<value>`` CSV; ``column`` defaults to the first non-date column.
+
+    Blank, non-numeric-placeholder and non-positive values are skipped (a
+    negative or missing multiple is not a valuation reading).
+    """
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not reader.fieldnames:
+            raise ValueError(f"{path}: CSV has no header")
+        names = {name.strip().casefold(): name for name in reader.fieldnames}
+        if "date" not in names:
+            raise ValueError(f"{path}: missing 'date' column")
+        date_key = names["date"]
+        if column is None:
+            candidates = [n for n in reader.fieldnames if n != date_key]
+            if not candidates:
+                raise ValueError(f"{path}: no value column")
+            value_key = candidates[0]
+        else:
+            try:
+                value_key = names[column.strip().casefold()]
+            except KeyError as exc:
+                raise ValueError(
+                    f"{path}: missing column {column!r}; available: "
+                    f"{', '.join(reader.fieldnames)}"
+                ) from exc
+        rows: dict[date, float] = {}
+        for line_number, row in enumerate(reader, start=2):
+            raw = (row.get(value_key) or "").strip()
+            if not raw or raw.casefold() in {"none", "null", "nan", "-", "—"}:
+                continue
+            try:
+                value = float(raw.replace(",", ""))
+                day = parse_date(row[date_key])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{path}: invalid row {line_number}: {exc}") from exc
+            if value <= 0:
+                continue
+            if as_of is not None and day > as_of:
+                continue
+            rows[day] = value
+    ordered = sorted(rows.items())
+    return Series([d for d, _ in ordered], [v for _, v in ordered])
+
+
+def write_series(path: Path, series: Series, column: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["date", column])
+        for day, value in zip(series.dates, series.values):
+            writer.writerow([day.isoformat(), f"{value:g}"])
+
+
+def merge_series(old: Series | None, new: Series) -> Series:
+    """Union by date; ``new`` wins on overlapping dates (vendor revisions)."""
+    merged: dict[date, float] = {}
+    if old is not None:
+        merged.update(zip(old.dates, old.values))
+    merged.update(zip(new.dates, new.values))
+    ordered = sorted(merged.items())
+    return Series([d for d, _ in ordered], [v for _, v in ordered])
+
+
+def series_path(cache_dir: Path, code: str, metric: str) -> Path:
+    return cache_dir / f"{code.upper()}-{metric.lower()}.csv"
+
+
+def meta_path(cache_dir: Path, code: str) -> Path:
+    return cache_dir / f"{code.upper()}.meta.json"
+
+
+def meta_for_series_file(path: Path) -> dict | None:
+    """Metadata next to a cache file named ``{CODE}-{metric}.csv`` (None if absent)."""
+    stem = path.stem
+    if "-" not in stem:
+        return None
+    code = stem.rsplit("-", 1)[0]
+    candidate = path.with_name(f"{code}.meta.json")
+    if not candidate.exists():
+        return None
+    return json.loads(candidate.read_text(encoding="utf-8"))
+
+
+def update_meta(cache_dir: Path, code: str, metric: str, series: Series, *,
+                source: str, caliber: str, frequency: str, url: str | None = None) -> dict:
+    path = meta_path(cache_dir, code)
+    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    meta["code"] = code.upper()
+    metrics = meta.setdefault("metrics", {})
+    metrics[metric.lower()] = {
+        "label": METRIC_LABELS.get(metric.lower(), metric),
+        "source": source,
+        "caliber": caliber,
+        "frequency": frequency,
+        "url": url,
+        "start": series.dates[0].isoformat() if series.dates else None,
+        "end": series.dates[-1].isoformat() if series.dates else None,
+        "observations": len(series),
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return meta
+
+
+def describe_source(meta: dict | None, metric: str) -> str | None:
+    """'source（caliber，截至 end）' for report headers, from cache metadata."""
+    if not meta:
+        return None
+    info = (meta.get("metrics") or {}).get(metric.lower())
+    if not info:
+        return None
+    return f"{info['source']}（{info['caliber']}；{info['frequency']}，截至 {info['end']}）"
+
+
+# --------------------------------------------------------------------------
+# StockCheck
+# --------------------------------------------------------------------------
+
+
+def parse_stockcheck(html: str) -> dict[str, Series]:
+    """Extract weekly P/E and P/B from a StockCheck index page.
+
+    The page embeds ``__SSG_CHART__ = {"3Y": {...}, ..., "20Y": {...}}``; each
+    window has ``dates`` plus per-metric arrays (nulls before coverage). The
+    longest window is used.
+    """
+    start = html.find(STOCKCHECK_MARKER)
+    if start < 0:
+        raise ValueError("StockCheck page has no __SSG_CHART__ payload")
+    payload, _ = json.JSONDecoder().raw_decode(html[start + len(STOCKCHECK_MARKER):])
+    windows = [w for w in payload.values() if isinstance(w, dict) and w.get("dates")]
+    if not windows:
+        raise ValueError("StockCheck chart payload has no dated window")
+    longest = max(windows, key=lambda w: len(w["dates"]))
+    out: dict[str, Series] = {}
+    for metric in STOCKCHECK_METRICS:
+        values = longest.get(metric)
+        if not isinstance(values, list):
+            continue
+        pairs = [
+            (parse_date(day), float(v))
+            for day, v in zip(longest["dates"], values)
+            if v is not None and float(v) > 0
+        ]
+        pairs.sort()
+        out[metric] = Series([d for d, _ in pairs], [v for _, v in pairs])
+    if not out:
+        raise ValueError("StockCheck chart payload has no P/E or P/B arrays")
+    return out
+
+
+def fetch_stockcheck_html(symbol: str, timeout: float = 30.0) -> str:
+    url = STOCKCHECK_URL.format(symbol=symbol)
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read().decode("utf-8", errors="replace")
+    except OSError as exc:
+        raise RuntimeError(f"StockCheck fetch failed for {symbol}: {exc}") from exc
+
+
+def store(cache_dir: Path, code: str, metric: str, fresh: Series, *, source: str,
+          caliber: str, frequency: str, url: str | None) -> Series:
+    path = series_path(cache_dir, code, metric)
+    old = load_series(path, metric) if path.exists() else None
+    if old is not None:
+        old_meta = (meta_for_series_file(path) or {}).get("metrics", {}).get(metric, {})
+        if old_meta and old_meta.get("caliber") != caliber:
+            raise ValueError(
+                f"{path} holds caliber {old_meta.get('caliber')!r}; refusing to merge "
+                f"{caliber!r} into it. Move the old file aside first."
+            )
+    merged = merge_series(old, fresh)
+    write_series(path, merged, metric)
+    update_meta(cache_dir, code, metric, merged, source=source, caliber=caliber,
+                frequency=frequency, url=url)
+    return merged
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    cache_dir = Path(args.cache_dir)
+    for code in args.code:
+        symbol = args.symbol or STOCKCHECK_SYMBOLS.get(code.upper())
+        if symbol is None:
+            raise SystemExit(
+                f"error: no StockCheck symbol known for {code}; pass --symbol "
+                f"(known: {', '.join(sorted(STOCKCHECK_SYMBOLS))})"
+            )
+        parsed = parse_stockcheck(fetch_stockcheck_html(symbol))
+        url = STOCKCHECK_URL.format(symbol=symbol)
+        for metric, fresh in parsed.items():
+            merged = store(cache_dir, code, metric, fresh, source="StockCheck",
+                           caliber=STOCKCHECK_CALIBER, frequency="周度", url=url)
+            print(f"{code.upper()} {metric}: {len(merged)} obs "
+                  f"{merged.dates[0]} -> {merged.dates[-1]} "
+                  f"-> {series_path(cache_dir, code, metric)}")
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    cache_dir = Path(args.cache_dir)
+    fresh = load_series(Path(args.file), args.value_column)
+    if not len(fresh):
+        raise SystemExit(f"error: no positive values in {args.file}")
+    merged = store(cache_dir, args.code, args.metric, fresh, source=args.source,
+                   caliber=args.caliber, frequency=args.frequency, url=None)
+    print(f"{args.code.upper()} {args.metric}: {len(merged)} obs -> "
+          f"{series_path(cache_dir, args.code, args.metric)}")
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    cache_dir = Path(args.cache_dir)
+    as_of = parse_date(args.as_of) if args.as_of else None
+    years = [float(y) for y in args.years.split(",") if y.strip()]
+    for code in args.code:
+        for metric in args.metric.split(","):
+            path = series_path(cache_dir, code, metric)
+            if not path.exists():
+                print(f"{code.upper()} {metric}: no cache at {path}")
+                continue
+            series = load_series(path, metric, as_of=as_of)
+            latest = series.latest()
+            if latest is None:
+                print(f"{code.upper()} {metric}: empty")
+                continue
+            day, value = latest
+            cells = []
+            for y in years:
+                ranked = windowed_percentile(value, series, day, y)
+                label = window_label(y, ranked)
+                cells.append(f"{label} {ranked.percentile:.1f}%" if ranked else f"{label} 样本不足")
+            print(f"{code.upper()} {METRIC_LABELS.get(metric, metric)} {value:g} ({day}): "
+                  + "；".join(cells))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    fetch = sub.add_parser("fetch", help="fetch StockCheck weekly P/E and P/B")
+    fetch.add_argument("--code", action="append", required=True,
+                       help="index code, repeatable (SOX, NDX, SPX)")
+    fetch.add_argument("--symbol", help="override StockCheck symbol (single --code only)")
+    fetch.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
+    fetch.set_defaults(func=cmd_fetch)
+
+    imp = sub.add_parser("import", help="register a self-built series in the cache")
+    imp.add_argument("--code", required=True)
+    imp.add_argument("--metric", required=True, choices=sorted(METRIC_LABELS))
+    imp.add_argument("--file", required=True, help="CSV with a date column")
+    imp.add_argument("--value-column", help="value column (default: first non-date)")
+    imp.add_argument("--source", required=True)
+    imp.add_argument("--caliber", required=True, help="e.g. 整体法（Σ市值 ÷ Σ净利润）")
+    imp.add_argument("--frequency", default="周度")
+    imp.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
+    imp.set_defaults(func=cmd_import)
+
+    show = sub.add_parser("show", help="current value and trailing percentiles")
+    show.add_argument("--code", action="append", required=True)
+    show.add_argument("--metric", default="pe", help="comma list, e.g. pe,pb")
+    show.add_argument("--years", default="5,10", help="comma list of window years; 0 = full")
+    show.add_argument("--as-of", help="YYYY-MM-DD")
+    show.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
+    show.set_defaults(func=cmd_show)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "fetch" and args.symbol and len(args.code) > 1:
+        raise SystemExit("error: --symbol applies to a single --code")
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

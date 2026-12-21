@@ -74,9 +74,20 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 - `quality_flags`（缺失/降级/回退记录）
 - 标准字段（见 `references/field-schema.md`）
 
+## 指数估值序列（共用数据层）
+
+`monitor-index-cycle` 与 `monitor-index-valuation` 的指数级估值序列（TTM P/E、P/B）统一由 `scripts/index_valuation.py` 维护，两个 skill 只读缓存、不各自找源，分位也只用这里的同一个定义。
+
+- 缓存：`output/cache/market-data/index-valuation/{CODE}-pe.csv`、`{CODE}-pb.csv`（`date,value`）+ `{CODE}.meta.json`（数据源、口径、频率、起止日、更新时间）。
+- 取数：`python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX --code SPX`（StockCheck 指数页周度 P/E 与 P/B，增量合并，新值覆盖供应商修订）。纳指统一用 NDX；Nasdaq Composite 没有可用的指数级估值序列。
+- 登记自建或 A 股序列：`... index_valuation.py import --code SOX --metric pe --file <csv> --value-column pe --source "自建整体法" --caliber "整体法（Σ市值 ÷ Σ净利润）"`；同一缓存文件不允许混入不同口径，脚本会拒绝，需先把旧文件移开。
+- 速查：`... index_valuation.py show --code SOX --code NDX --metric pe,pb --years 5,10`。
+- 分位定义（`windowed_percentile`）：窗口内**严格低于**该值的观测占比 × 100；窗口按日历年从截止日回溯（`0` = 全样本）；窗口内少于 20 个观测不给分位；序列短于窗口时标签写"YYYY 年以来"。
+
 ## 资源
 
 - `scripts/fetch_market_data.py`：主脚本，输出统一 JSON 格式
+- `scripts/index_valuation.py`：指数估值序列缓存（fetch / import / show）与共用分位定义
 - `references/provider-matrix.md`：路由矩阵与降级策略
 - `references/field-schema.md`：统一字段规范
 - `references/fallback-policy.md`：缓存、重试、降级细则

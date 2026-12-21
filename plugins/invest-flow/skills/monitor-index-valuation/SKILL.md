@@ -38,20 +38,27 @@ description: "Use when you need an index valuation price-sensitivity table — h
 ## Workflow
 
 ### 1) 锁定标的与口径
-- 确认指数、代码、分析日期、分位窗口（默认 5 年）。
+- 确认指数、代码、分析日期。分位窗口固定输出 **5 年与 10 年两列**（`--windows`，默认 `5,10`）：5 年为主读数，10 年供长周期对照，并与 `monitor-index-cycle` 的估值读数同窗口可比。
+- **纳指统一用纳斯达克 100（NDX）**：Nasdaq Composite 没有可用的指数级估值序列，三个大盘 skill（cycle / nhnl / valuation）都以 NDX 为纳指口径。
 - **先锁口径**：基准 = 整体法 TTM P/E。A 股优先 Choice，取不到用同族整体法源（中证指数官方 / 理杏仁「市值加权」/ 乐咕乐股）并标注。
 - 严禁使用 ETF 资料页口径或算术平均值口径（会失真且不可与整体法混比）。细则见 `references/methodology.md` 第 1 节。
 
-### 2) 取当前值与历史分布
-- 取截止日 **P/E₀（整体法）** 与其 **N 年经验分位**。
-- 尽量取 **N 年历史序列**（逐日/逐周 P/E）以算真实经验分位；否则取分位锚点（min / 20% / 50% / 80% / max + 当前分位）做插值，并标注插值较粗略。
-- 当前值、历史序列、分位必须同源同口径。
+### 2) 取当前值与历史分布（共用缓存）
+- 估值序列统一从共用缓存读取，不在会话中临时找源：`output/cache/market-data/index-valuation/{CODE}-pe.csv`（及 `-pb.csv`）+ `{CODE}.meta.json`（数据源、口径、频率、截止日）。
+- 缓存由 `market-data-router` 的共用脚本维护：
+  - 美股指数（SOX / NDX / SPX，StockCheck 周度 P/E 与 P/B）：`python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX`
+  - 自建整体法序列或 A 股指数序列：`... index_valuation.py import --code SOX --metric pe --file sox_pe_weekly_full.csv --value-column pe --source "自建整体法" --caliber "整体法（Σ市值 ÷ Σ净利润）"`；同一文件不允许混入不同口径，脚本会拒绝。
+  - 速查当前分位：`... index_valuation.py show --code SOX --metric pe,pb`
+- 优先级：最新的自建整体法序列 > 指数公司 / 主流供应商的指数级序列 > 其他；元数据里如实记录口径等级（如"供应商指数级，聚合公式未公开"），报告照抄。
+- 拿不到序列时才退回分位锚点（min / 20% / 50% / 80% / max + 当前分位）插值，并标注插值较粗略。
 
 ### 3) 生成敏感性表
-- `新 P/E = P/E₀ × (1 + 价格档位)`；对每档映射到 N 年分位。
+- `新 P/E = P/E₀ × (1 + 价格档位)`；对每档分别映射到 5 年、10 年分位。
+- 分位定义与 `monitor-index-cycle` 共用（`index_valuation.windowed_percentile`）：窗口内**严格低于**该值的观测占比；窗口按日历年回溯；窗口内少于 20 个观测不给分位。不要在报告里另算一套。
 - 用脚本计算并生成报告骨架：
-  - 序列法：`python plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py --index 科创50 --code 000688 --base 232.5 --series-file series.txt --source "理杏仁·整体法"`
-  - 锚点法：`... --base 232.5 --anchors "36.31:0,43.26:20,83.91:50,159.29:80,232.51:98.07,263.72:100" --current-percentile 98.07`
+  - 序列法（首选）：`python plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py --index 纳斯达克100 --code NDX --series-file output/cache/market-data/index-valuation/NDX-pe.csv`（当前值默认取 `--date` 当日或之前的最新观测，数据源默认取缓存元数据）
+  - 强周期指数加第二把尺：`... --code SOX --series-file .../SOX-pe.csv --alt-series-file .../SOX-pb.csv --alt-metric P/B`
+  - 锚点法：`... --base 232.5 --anchors "36.31:0,43.26:20,83.91:50,159.29:80,232.51:98.07,263.72:100" --current-percentile 98.07 --source "理杏仁·整体法"`（锚点法必须显式给 `--source`；`--current-percentile` 只用于锚点法，与序列同用会报错）
 - 文件命名：`monitor-index-valuation-{代码或指数}-{YYYY-MM-DD}.md`；重名自动追加 `(1)`、`(2)`。
 
 ### 4) 解读（必答三条）
@@ -61,7 +68,8 @@ description: "Use when you need an index valuation price-sensitivity table — h
 
 ### 5) 口径与失真检查
 - 口径一致性复核（是否混源）。
-- 盈利周期检查：成分盈利是否在周期底？若是，整体法 P/E 会被动抬高、分位钝化，需说明"高分位 ≠ 单纯贵"，并建议用等权 PE / PB / PS / forward PE 复核（同框架可换倍数复跑）。
+- 盈利周期检查：成分盈利是否处于周期顶/底？若是，整体法 P/E 会被动抬高或压低、分位失真，需说明"高分位 ≠ 单纯贵""低分位 ≠ 单纯便宜"。
+- **强周期指数必须并列第二把尺**（半导体 SOX、硬科技等）：用 `--alt-series-file` 给出 P/B（缓存已有）、P/S 或 forward P/E 的同框架敏感性表，不能只写一句"建议复核"。两把尺读数矛盾时（如 SOX 2026-12：P/E 10 年分位 19%、P/B 10 年分位 81%），用盈利周期位置解释差异，不得只采信其中一把。
 
 ## Output Requirements
 
@@ -74,7 +82,8 @@ description: "Use when you need an index valuation price-sensitivity table — h
 ## Resources
 
 ### scripts/
-- `generate_report.py`: 计算敏感性表（价格扰动 → P/E → 分位，支持历史序列经验分位或锚点插值），渲染中文报告骨架，处理日期与重名。
+- `generate_report.py`: 计算敏感性表（价格扰动 → P/E → 5/10 年分位，支持共用缓存序列或锚点插值，可加第二把尺），渲染中文报告骨架，处理日期与重名。
+- 共用：`../market-data-router/scripts/index_valuation.py` 维护估值序列缓存并提供与 `monitor-index-cycle` 一致的分位定义。
 
 ### references/
 - `methodology.md`: 口径铁律、计算步骤、解读要点、整体法失真检查、数据源速查。
