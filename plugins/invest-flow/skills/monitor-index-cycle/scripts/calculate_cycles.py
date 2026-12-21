@@ -7,12 +7,13 @@ import argparse
 import csv
 import json
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Sequence
 
 
 DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y")
+DEFAULT_GUARD_DAYS = 180
 
 
 @dataclass(frozen=True)
@@ -122,11 +123,116 @@ def _make_cycle(
     )
 
 
-def detect_cycles(
+@dataclass(frozen=True)
+class VoidedRally:
+    """A confirmed bull that failed: it undercut its starting trough without
+    beating the prior bear's starting peak, within ``guard_days`` of rising."""
+
+    start_date: date
+    peak_date: date
+    start_close: float
+    peak_close: float
+    confirmed_date: date | None
+    void_date: date
+
+    @property
+    def return_pct(self) -> float:
+        return (self.peak_close / self.start_close - 1.0) * 100.0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "start_date": self.start_date.isoformat(),
+            "peak_date": self.peak_date.isoformat(),
+            "start_close": round(self.start_close, 8),
+            "peak_close": round(self.peak_close, 8),
+            "duration_days": (self.peak_date - self.start_date).days,
+            "return_pct": round(self.return_pct, 8),
+            "confirmed_date": (
+                self.confirmed_date.isoformat() if self.confirmed_date else None
+            ),
+            "void_date": self.void_date.isoformat(),
+        }
+
+
+@dataclass(frozen=True)
+class CurrentState:
+    """Where the running cycle stands and which closes would change it."""
+
+    kind: str
+    stage: str  # "pending" (bull that may still be voided) or "confirmed"
+    start: PricePoint
+    extreme: PricePoint
+    latest: PricePoint
+    reverse_line: float  # close that confirms the opposite cycle (20% rule)
+    void_line: float | None  # pending bull only: close below it voids the bull
+    settle_line: float | None  # pending bull only: prior bear's starting peak
+    settle_date: date | None  # pending bull only: start + guard days
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "kind": self.kind,
+            "stage": self.stage,
+            "start_date": self.start.date.isoformat(),
+            "start_close": round(self.start.close, 8),
+            "extreme_date": self.extreme.date.isoformat(),
+            "extreme_close": round(self.extreme.close, 8),
+            "latest_date": self.latest.date.isoformat(),
+            "latest_close": round(self.latest.close, 8),
+            "reverse_line": round(self.reverse_line, 8),
+            "void_line": round(self.void_line, 8) if self.void_line else None,
+            "settle_line": round(self.settle_line, 8) if self.settle_line else None,
+            "settle_date": self.settle_date.isoformat() if self.settle_date else None,
+        }
+
+
+@dataclass(frozen=True)
+class CycleResult:
+    cycles: list[Cycle]
+    voided: list[VoidedRally]
+    current: CurrentState | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "cycles": [cycle.to_dict() for cycle in self.cycles],
+            "voided_rallies": [rally.to_dict() for rally in self.voided],
+            "current": self.current.to_dict() if self.current else None,
+        }
+
+
+@dataclass
+class _Leg:
+    kind: str
+    start: PricePoint
+    end: PricePoint
+    start_confirmed: date | None  # day this leg itself was confirmed
+    end_confirmed: date  # day the opposite move confirmed this leg's end
+
+
+def _rally_failed(bull_start: PricePoint, bull_peak: PricePoint,
+                  bear_start: PricePoint, close: float, guard_days: int) -> bool:
+    return (
+        close < bull_start.close
+        and bull_peak.close < bear_start.close
+        and (bull_peak.date - bull_start.date).days < guard_days
+    )
+
+
+def detect(
     points: Iterable[PricePoint],
     threshold: float = 0.20,
     seed_kind: str = "auto",
-) -> list[Cycle]:
+    guard_days: int = DEFAULT_GUARD_DAYS,
+) -> CycleResult:
+    """Close-to-close threshold cycles with failed-rally voiding.
+
+    A bull confirms on a 20% rise and a bear on a 20% fall, both backdated to
+    the prior extreme. A confirmed bull is voided -- and the previous bear
+    resumes from its original peak -- once a close undercuts the bull's
+    starting trough, provided the bull never beat that bear's starting peak
+    and rose for fewer than ``guard_days`` calendar days. This applies both
+    while the bull is running and after a new bear has been confirmed from its
+    peak. Bears are never voided. ``guard_days=0`` disables voiding.
+    """
     ordered = sorted(points, key=lambda point: point.date)
     if len(ordered) < 2:
         raise ValueError("at least two price points are required")
@@ -134,14 +240,19 @@ def detect_cycles(
         raise ValueError("threshold must be between 0 and 1")
     if seed_kind not in {"auto", "bull", "bear"}:
         raise ValueError("seed_kind must be auto, bull, or bear")
+    if guard_days < 0:
+        raise ValueError("guard_days must be zero or positive")
 
     state: str | None = None if seed_kind == "auto" else seed_kind
-    start = ordered[0]
-    extreme = ordered[0]
-    running_high = ordered[0]
-    running_low = ordered[0]
-    state_confirmed_date: date | None = None
-    cycles: list[Cycle] = []
+    start = extreme = running_high = running_low = ordered[0]
+    confirmed: date | None = None
+    legs: list[_Leg] = []
+    voided: list[VoidedRally] = []
+
+    def void(bull_start: PricePoint, bull_peak: PricePoint,
+             bull_confirmed: date | None, when: date) -> None:
+        voided.append(VoidedRally(bull_start.date, bull_peak.date, bull_start.close,
+                                  bull_peak.close, bull_confirmed, when))
 
     for point in ordered[1:]:
         if state is None:
@@ -149,63 +260,157 @@ def detect_cycles(
                 running_high = point
             if point.close < running_low.close:
                 running_low = point
-
             if point.close <= running_high.close * (1.0 - threshold):
-                state = "bear"
-                start = running_high
-                extreme = point
-                state_confirmed_date = point.date
+                state, start, extreme, confirmed = "bear", running_high, point, point.date
             elif point.close >= running_low.close * (1.0 + threshold):
-                state = "bull"
-                start = running_low
-                extreme = point
-                state_confirmed_date = point.date
+                state, start, extreme, confirmed = "bull", running_low, point, point.date
             continue
 
         if state == "bull":
             if point.close > extreme.close:
                 extreme = point
-            if point.close <= extreme.close * (1.0 - threshold):
-                cycles.append(
-                    _make_cycle("bull", start, extreme, "completed", point.date)
-                )
-                state = "bear"
-                start = extreme
-                extreme = point
-                state_confirmed_date = point.date
+            if (guard_days and legs and legs[-1].kind == "bear"
+                    and _rally_failed(start, extreme, legs[-1].start, point.close, guard_days)):
+                # Checked before the 20% rule so a close that both confirms a
+                # new bear and undercuts the trough voids the rally at once.
+                void(start, extreme, confirmed, point.date)
+                bear = legs.pop()
+                state, start, extreme, confirmed = "bear", bear.start, point, bear.start_confirmed
+            elif point.close <= extreme.close * (1.0 - threshold):
+                legs.append(_Leg("bull", start, extreme, confirmed, point.date))
+                state, start, extreme, confirmed = "bear", extreme, point, point.date
         else:
             if point.close < extreme.close:
                 extreme = point
             if point.close >= extreme.close * (1.0 + threshold):
-                cycles.append(
-                    _make_cycle("bear", start, extreme, "completed", point.date)
-                )
-                state = "bull"
-                start = extreme
-                extreme = point
-                state_confirmed_date = point.date
+                legs.append(_Leg("bear", start, extreme, confirmed, point.date))
+                state, start, extreme, confirmed = "bull", extreme, point, point.date
+            elif (guard_days and len(legs) >= 2 and legs[-1].kind == "bull"
+                  and legs[-2].kind == "bear"
+                  and _rally_failed(legs[-1].start, legs[-1].end, legs[-2].start,
+                                    point.close, guard_days)):
+                bull = legs.pop()
+                bear = legs.pop()
+                void(bull.start, bull.end, bull.start_confirmed, point.date)
+                state, start, extreme, confirmed = "bear", bear.start, point, bear.start_confirmed
 
+    cycles = [
+        _make_cycle(leg.kind, leg.start, leg.end, "completed", leg.end_confirmed)
+        for leg in legs
+    ]
+    current: CurrentState | None = None
     if state is not None:
-        cycles.append(
-            _make_cycle(state, start, extreme, "ongoing", state_confirmed_date)
-        )
-    return cycles
+        cycles.append(_make_cycle(state, start, extreme, "ongoing", confirmed))
+        latest = ordered[-1]
+        if state == "bull":
+            prior_bear = legs[-1] if legs and legs[-1].kind == "bear" else None
+            settle_date = start.date + timedelta(days=guard_days)
+            pending = bool(
+                guard_days
+                and prior_bear is not None
+                and extreme.close < prior_bear.start.close
+                and (extreme.date - start.date).days < guard_days
+            )
+            current = CurrentState(
+                kind="bull",
+                stage="pending" if pending else "confirmed",
+                start=start,
+                extreme=extreme,
+                latest=latest,
+                reverse_line=extreme.close * (1.0 - threshold),
+                void_line=start.close if pending else None,
+                settle_line=prior_bear.start.close if pending else None,
+                settle_date=settle_date if pending else None,
+            )
+        else:
+            current = CurrentState(
+                kind="bear",
+                stage="confirmed",
+                start=start,
+                extreme=extreme,
+                latest=latest,
+                reverse_line=extreme.close * (1.0 + threshold),
+                void_line=None,
+                settle_line=None,
+                settle_date=None,
+            )
+    voided.sort(key=lambda rally: rally.start_date)
+    return CycleResult(cycles, voided, current)
 
 
-def render_markdown(cycles: Sequence[Cycle]) -> str:
+def detect_cycles(
+    points: Iterable[PricePoint],
+    threshold: float = 0.20,
+    seed_kind: str = "auto",
+    guard_days: int = DEFAULT_GUARD_DAYS,
+) -> list[Cycle]:
+    return detect(points, threshold, seed_kind, guard_days).cycles
+
+
+def render_markdown(result: CycleResult) -> str:
+    labels = {"bull": "牛市", "bear": "熊市"}
+    statuses = {"completed": "已完成", "ongoing": "进行中"}
     lines = [
         "| 周期 | 起始日 | 峰/谷日 | 持续天数 | 幅度 | 状态 | 确认日 |",
         "|:--:|:--:|:--:|--:|--:|:--:|:--:|",
     ]
-    labels = {"bull": "牛市", "bear": "熊市"}
-    statuses = {"completed": "已完成", "ongoing": "进行中"}
-    for cycle in cycles:
+    for cycle in result.cycles:
         confirmed = cycle.confirmed_date.isoformat() if cycle.confirmed_date else "—"
+        status = statuses[cycle.status]
+        if (cycle.status == "ongoing" and result.current
+                and result.current.stage == "pending"):
+            status = "进行中（待定）"
         lines.append(
             f"| {labels[cycle.kind]} | {cycle.start_date.isoformat()} | "
             f"{cycle.end_date.isoformat()} | {cycle.duration_days} | "
-            f"{cycle.return_pct:+.2f}% | {statuses[cycle.status]} | {confirmed} |"
+            f"{cycle.return_pct:+.2f}% | {status} | {confirmed} |"
         )
+
+    if result.voided:
+        lines += [
+            "",
+            "作废的反弹（已并入前一轮熊市）：",
+            "",
+            "| 起涨日 | 见顶日 | 持续天数 | 涨幅 | 确认日 | 作废日 |",
+            "|:--:|:--:|--:|--:|:--:|:--:|",
+        ]
+        for rally in result.voided:
+            confirmed = rally.confirmed_date.isoformat() if rally.confirmed_date else "—"
+            lines.append(
+                f"| {rally.start_date.isoformat()} | {rally.peak_date.isoformat()} | "
+                f"{(rally.peak_date - rally.start_date).days} | {rally.return_pct:+.2f}% | "
+                f"{confirmed} | {rally.void_date.isoformat()} |"
+            )
+
+    current = result.current
+    if current:
+        latest = current.latest
+        lines += ["", f"当前状态（截至 {latest.date.isoformat()}，最新收盘 {latest.close:,.2f}）："]
+        if current.kind == "bull":
+            stage = "待定" if current.stage == "pending" else "已坐实"
+            lines.append(
+                f"- 牛市（{stage}），{current.start.date.isoformat()} 起，本轮最高收盘 "
+                f"{current.extreme.close:,.2f}（{current.extreme.date.isoformat()}）"
+            )
+            if current.stage == "pending":
+                lines += [
+                    f"- 作废线 {current.void_line:,.2f}：收盘跌破即作废成反弹，前一轮熊市延续"
+                    f"（距最新 {(current.void_line / latest.close - 1) * 100:+.2f}%）",
+                    f"- 坐实线 {current.settle_line:,.2f}：收盘超过即坐实新牛市"
+                    f"（距最新 {(current.settle_line / latest.close - 1) * 100:+.2f}%）",
+                    f"- 坐实日 {current.settle_date.isoformat()}：此后再创本轮新高也算坐实",
+                ]
+            lines.append(
+                f"- 熊市确认线 {current.reverse_line:,.2f}"
+                f"（距最新 {(current.reverse_line / latest.close - 1) * 100:+.2f}%）"
+            )
+        else:
+            lines += [
+                f"- 熊市，{current.start.date.isoformat()} 起，本轮最低收盘 "
+                f"{current.extreme.close:,.2f}（{current.extreme.date.isoformat()}）",
+                f"- 牛市确认线 {current.reverse_line:,.2f}"
+                f"（距最新 {(current.reverse_line / latest.close - 1) * 100:+.2f}%）",
+            ]
     return "\n".join(lines)
 
 
@@ -219,6 +424,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--threshold", type=float, default=0.20)
     parser.add_argument(
         "--seed-kind", choices=("auto", "bull", "bear"), default="auto"
+    )
+    parser.add_argument(
+        "--guard-days",
+        type=int,
+        default=DEFAULT_GUARD_DAYS,
+        help="void a failed rally that rose for fewer than this many days "
+        "(0 disables voiding, i.e. the plain 20%% rule)",
     )
     parser.add_argument("--as-of", type=parse_date)
     parser.add_argument("--kind", choices=("all", "bull", "bear"), default="all")
@@ -234,13 +446,22 @@ def main() -> None:
         close_column=args.close_column,
         as_of=args.as_of,
     )
-    cycles = detect_cycles(prices, threshold=args.threshold, seed_kind=args.seed_kind)
+    result = detect(
+        prices,
+        threshold=args.threshold,
+        seed_kind=args.seed_kind,
+        guard_days=args.guard_days,
+    )
     if args.kind != "all":
-        cycles = [cycle for cycle in cycles if cycle.kind == args.kind]
+        result = CycleResult(
+            [cycle for cycle in result.cycles if cycle.kind == args.kind],
+            result.voided,
+            result.current,
+        )
     if args.format == "markdown":
-        print(render_markdown(cycles))
+        print(render_markdown(result))
     else:
-        print(json.dumps([cycle.to_dict() for cycle in cycles], ensure_ascii=False, indent=2))
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

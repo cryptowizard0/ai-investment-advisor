@@ -96,6 +96,44 @@ class ParseTests(unittest.TestCase):
             rh.parse_report("# 测试历史牛市周期\n\n> **结论：无。**\n")
 
 
+PENDING_LINE = ("> **当前位置：最新收盘 10,194.41（2026-12-18），较本轮最高收盘 10,194.41（2026-12-18）0.00%；"
+                "熊市确认线 8,155.53，还需下跌 20.00%；牛市待定：作废线 8,408.59，还需下跌 17.52%；"
+                "坐实线 14,634.72，还需上涨 43.56%；坐实日 2027-05-19。**")
+PENDING_BULL = "\n".join(
+    PENDING_LINE if line.startswith("> **当前位置") else line for line in BULL.splitlines())
+
+
+class PendingBullTests(unittest.TestCase):
+    def test_pending_lines_parsed(self) -> None:
+        pos = rh.parse_report(PENDING_BULL)["position"]
+        self.assertEqual((pos["confirm_kind"], pos["confirm"]), ("熊市", 8155.53))
+        self.assertEqual((pos["need_dir"], pos["need"]), ("下跌", 20.0))
+        self.assertEqual(pos["pending"], {"void": 8408.59, "void_text": "8,408.59",
+                                          "settle": 14634.72, "settle_text": "14,634.72",
+                                          "settle_date": "2027-05-19"})
+        self.assertIsNone(rh.parse_report(BULL)["position"]["pending"])
+
+    def test_pending_gauge_spans_void_to_settle(self) -> None:
+        block = rh.position_block(rh.parse_report(PENDING_BULL)["position"])
+        self.assertIn("牛市待定", block)
+        self.assertIn("作废线 8,408.59", block)
+        self.assertIn("坐实线 14,634.72", block)
+        self.assertIn("距作废线 <b>−17.5%</b>", block)
+        self.assertIn("距坐实线 <b>+43.6%</b>", block)
+        self.assertIn("坐实日 <b>2027-05-19</b>", block)
+
+    def test_status_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(PENDING_BULL, encoding="utf-8")
+            self.assertIn("牛市（待定）", rh.run(["--report", str(bull)]).read_text(encoding="utf-8"))
+            bear = Path(tmp) / "monitor-index-cycle-bear-TST.md"
+            bear.write_text(BEAR_LEGACY.replace(
+                "> **分析日期", "> **结论：上一轮熊市可能还没走完。**\n" + PENDING_LINE + "\n> **分析日期"),
+                encoding="utf-8")
+            self.assertIn("熊市暂停：牛市待定", rh.run(["--report", str(bear)]).read_text(encoding="utf-8"))
+
+
 class RenderTests(unittest.TestCase):
     def test_page_written_in_place_with_md_and_sibling_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

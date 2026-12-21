@@ -135,7 +135,20 @@ def parse_position(text: str) -> dict | None:
     need = re.search(r"还需(下跌|上涨)\s*(\d+(?:\.\d+)?)%", body)
     if not (close and offset and confirm):
         return None
+    void = re.search(rf"作废线\s*({NUM})", body)
+    settle = re.search(rf"坐实线\s*({NUM})", body)
+    settle_date = re.search(r"坐实日\s*(\d{4}-\d{2}-\d{2})", body)
+    pending = None
+    if void and settle:
+        pending = {
+            "void": float(void.group(1).replace(",", "")),
+            "void_text": void.group(1),
+            "settle": float(settle.group(1).replace(",", "")),
+            "settle_text": settle.group(1),
+            "settle_date": settle_date.group(1) if settle_date else "",
+        }
     return {
+        "pending": pending,
         "close": float(close.group(1).replace(",", "")),
         "close_text": close.group(1),
         "date": close.group(2),
@@ -300,10 +313,49 @@ def bar_chart(key: str, caption: str, cycles: list[dict], mean: float | None,
             f'{"".join(bars)}{mean_line}{"".join(labels)}{"".join(hits)}</svg></figure>')
 
 
+def pending_position_block(pos: dict) -> str:
+    """Pending bull: where the latest close sits between the void and settle lines."""
+    pend = pos["pending"]
+    lo, hi = pend["void"], pend["settle"]
+    w, left, right, track_y = 720, 14, 14, 34
+
+    def x(v: float) -> float:
+        frac = min(max((v - lo) / (hi - lo), 0.0), 1.0) if hi > lo else 0.5
+        return left + frac * (w - left - right)
+
+    vx, sx, lx = x(lo), x(hi), x(pos["close"])
+    latest_anchor = "end" if lx > w * 0.85 else "start" if lx < w * 0.15 else "middle"
+    settle_label = f'坐实线 {pend["settle_text"]}'
+    svg = (f'<svg viewBox="0 0 {w} 64" role="img" aria-label="最新收盘在作废线与坐实线之间的位置">'
+           f'<line class="track" x1="{left}" x2="{w - right}" y1="{track_y}" y2="{track_y}"/>'
+           f'<line class="span" x1="{vx:.1f}" x2="{lx:.1f}" y1="{track_y}" y2="{track_y}"/>'
+           f'<line class="confirm-mark bear" x1="{vx:.1f}" x2="{vx:.1f}" y1="{track_y - 10}" y2="{track_y + 10}"/>'
+           f'<line class="confirm-mark bull" x1="{sx:.1f}" x2="{sx:.1f}" y1="{track_y - 10}" y2="{track_y + 10}"/>'
+           f'<circle class="latest" cx="{lx:.1f}" cy="{track_y}" r="6"/>'
+           f'<text class="annot strong" x="{lx:.1f}" y="{track_y - 13}" text-anchor="{latest_anchor}">'
+           f'最新 {esc(pos["close_text"])}</text>'
+           f'<text class="tick confirm-text" x="{vx:.1f}" y="{track_y + 24}" text-anchor="start">'
+           f'作废线 {esc(pend["void_text"])}</text>'
+           f'<text class="tick" x="{sx:.1f}" y="{track_y + 24}" text-anchor="end">{esc(settle_label)}</text></svg>')
+    to_void = (pend["void"] / pos["close"] - 1) * 100
+    to_settle = (pend["settle"] / pos["close"] - 1) * 100
+    settle_date = f' · 坐实日 <b>{esc(pend["settle_date"])}</b>' if pend["settle_date"] else ""
+    sub = (f'{esc(pos["date"])} 收盘 · 距作废线 <b>{pct(to_void)}</b> · 距坐实线 <b>{pct(to_settle)}</b>'
+           f'{settle_date} · {pos["confirm_kind"]}确认线 {esc(pos["confirm_text"])}')
+    return (f'<div class="position pending"><div class="pos-head">{icon("flag")}'
+            f'<span class="pos-label">当前位置 · 牛市待定</span>'
+            f'<span class="pos-value">{esc(pos["close_text"])}</span>'
+            f'<span class="pos-sub">{sub}</span></div>{svg}'
+            f'<p class="pos-note">收盘跌破作废线：这段上涨作废成反弹，上一轮熊市延续；'
+            f'收盘超过坐实线，或坐实日之后再创本轮新高：坐实新牛市。</p></div>')
+
+
 def position_block(pos: dict | None) -> str:
     """Where the latest close sits between the running extreme and the confirm line."""
     if not pos:
         return ""
+    if pos.get("pending"):
+        return pending_position_block(pos)
     bear_line = pos["confirm_kind"] == "熊市"
     decimals = len(pos["close_text"].split(".")[1]) if "." in pos["close_text"] else 0
     fmt = lambda v: f"{v:,.{decimals}f}"
@@ -362,9 +414,16 @@ def render_page(report: dict, md_href: str, sibling_href: str | None) -> str:
     completed = [c for c in cycles if not c["current"]]
     last_done = completed[-1] if completed else None
 
-    if current:
+    pending = bool(report.get("position") and report["position"].get("pending"))
+    if current and pending and kind == "bull":
+        status_cls, status_icon = "bull pending", "trend-up"
+        status_title = "牛市（待定）"
+    elif current:
         status_cls, status_icon = kind, "trend-up" if kind == "bull" else "trend-down"
         status_title = f"{kind_text}进行中"
+    elif pending and kind == "bear":
+        status_cls, status_icon = "idle", "pause"
+        status_title = "熊市暂停：牛市待定"
     else:
         status_cls, status_icon = "idle", "pause"
         status_title = f"当前没有进行中的{kind_text}"
@@ -477,6 +536,8 @@ background:color-mix(in srgb,var(--neutral) 9%,transparent)}
 .verdict.bear{border-color:var(--bear);background:color-mix(in srgb,var(--bear) 9%,transparent)}
 .verdict-icon{color:var(--muted)}.bull .verdict-icon{color:var(--bull)}.bear .verdict-icon{color:var(--crit-ink)}
 .verdict-title{font-size:20px;font-weight:650}.verdict-sub{color:var(--muted);font-size:14px}
+.verdict.pending{border-left-style:dashed}
+.position.pending{border-style:dashed}.pos-note{margin:2px 0 8px;font-size:12px;color:var(--muted)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .tile{padding:12px 14px;border:1px solid var(--line);border-radius:10px}
 .tile-label{font-size:13px;color:var(--muted)}.tile-value{font-size:26px;font-weight:650;line-height:1.3}
