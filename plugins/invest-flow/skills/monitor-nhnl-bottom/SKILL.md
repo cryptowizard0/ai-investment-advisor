@@ -40,6 +40,7 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 
 - 内置 `--preset sox`（30 成分，2026-07-17 Invesco SOXQ 持仓口径；调仓后需更新脚本内清单）。
 - 其他指数/行业：整理成分清单为一行一个 ticker 的文本文件，用 `--tickers-file` + `--index-symbol`。样本 <20 时先警告用户颗粒过粗。
+- 纳指统一用纳斯达克 100（NDX 成分 + `--index-symbol ^NDX`），与 `monitor-index-cycle`、`monitor-index-valuation` 同口径。
 
 ### 2. 运行脚本
 

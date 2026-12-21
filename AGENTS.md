@@ -86,8 +86,9 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 - `CLAUDE.md` - Claude Code memory entry that imports this file via `@AGENTS.md`
 - `plugins/invest-flow/skills/research-stock/scripts/orchestrator.py` - multi-agent orchestration entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.py` - market data router entrypoint
+- `plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py` - shared index valuation series cache (StockCheck weekly P/E + P/B fetch, self-built series import, show) and the single percentile definition (strictly-below share, trailing calendar-year window, >=20 observations) used by monitor-index-cycle and monitor-index-valuation
 - `plugins/invest-flow/skills/research-earnings/scripts/generate_report.py` - earnings report analysis skeleton generator
-- `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator
+- `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator (5y + 10y percentile columns from the shared cache, optional second-ruler table for cyclical indices)
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py` - close-to-close threshold cycle detector for index bull/bear tables, with failed-rally voiding (180-day guard) and pending/confirmed bull state lines
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py` - splits each cycle into P/E change and implied TTM earnings change (估值杀/盈利杀) and places a pending bull in its valuation cell
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py` - one chart-backed HTML page per index combining the bull and bear reports: status, position gauge, full-history log-scale bull/bear chart (optional `--prices-file` draws the real weekly line and voided-rally marks), one-minute summary with recomputed 天数-vs-median and PE-TTM-vs-median lines (optional `--pe-file`), bull-then-bear stacked per-cycle charts, links back to both Markdown files (overwritten in place)
@@ -117,8 +118,10 @@ python plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.p
 python -m unittest \
   plugins/invest-flow/skills/research-stock/scripts/tests/test_investflow_pipeline.py \
   plugins/invest-flow/skills/monitor-us-market/scripts/tests/test_create_report.py \
+  plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_valuation.py \
   plugins/invest-flow/skills/monitor-index-valuation/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_calculate_cycles.py \
+  plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_valuation_alignment.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_pe_decompose.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_render_cycle_html.py \
   plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/tests/test_build_nhnl.py \
@@ -133,7 +136,14 @@ python plugins/invest-flow/skills/research-stock/scripts/orchestrator.py TSLA --
 # Generate an earnings report analysis skeleton
 python plugins/invest-flow/skills/research-earnings/scripts/generate_report.py --ticker NVDA --company "NVIDIA" --period "FY2026 Q1"
 
-# Generate an index valuation price-sensitivity report
+# Refresh the shared index valuation cache (StockCheck weekly P/E + P/B) and check percentiles
+python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX --code SPX
+python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py show --code SOX --metric pe,pb
+
+# Generate an index valuation price-sensitivity report from the shared cache (cyclical index: add a P/B second ruler)
+python plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py --index 费城半导体 --code SOX --series-file output/cache/market-data/index-valuation/SOX-pe.csv --alt-series-file output/cache/market-data/index-valuation/SOX-pb.csv --alt-metric P/B
+
+# Anchor-mode fallback when no series is available
 python plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py --index 科创50 --code 000688 --base 232.5 --anchors "36.31:0,83.91:50,159.29:80,232.51:98.07,263.72:100" --current-percentile 98.07
 
 # Detect bull/bear cycles from an index EOD close CSV
@@ -192,7 +202,7 @@ Active packaged skills:
 - `research-fundamentals` - stock fundamental and technical analysis
 - `research-earnings` - institutional earnings report, guidance, call, and expectation-gap analysis
 - `research-institutional` - whale accumulation/distribution analysis
-- `monitor-index-valuation` - index valuation price-sensitivity table: ±price move -> TTM P/E (整体法 aggregate caliber) -> N-year percentile, with single-caliber consistency guardrails and cyclical-earnings distortion checks
+- `monitor-index-valuation` - index valuation price-sensitivity table: ±price move -> TTM P/E (整体法 aggregate caliber preferred) -> 5-year and 10-year percentile columns read from the shared index valuation cache with the percentile definition shared with monitor-index-cycle, single-caliber consistency guardrails, and a mandatory second ruler (P/B, P/S or forward P/E) for cyclical indices whose earnings sit at a cycle top or bottom; Nasdaq is always NDX
 - `monitor-index-cycle` - create and update stable per-index bull/bear cycle tables from EOD closes using close-to-close 20% reversal thresholds plus a failed-rally voiding rule (a confirmed bull that undercuts its starting trough within 180 days without beating the prior bear's starting peak is folded back into that bear; bears are never voided; validated 26/26 against a Wind SOX.GI reference table), pending-bull status with void line / settle line / settle date and rough outcome odds, P/E-vs-implied-earnings decomposition (估值杀/盈利杀) with a valuation-reset cell used only as a probability adjustment, turning-point P/E, evidence-backed causes, explicit data cutoffs, and current-cycle handling; each index also gets one combined chart-backed HTML page (status, full-history bull/bear chart, tiles, days-vs-median and PE-TTM-vs-median takeaways, bull-then-bear per-cycle amplitude/duration charts) linking back to both Markdown reports
 - `monitor-nhnl-bottom` - Elder-style NH-NL breadth state machine (Sell & Sell Short ch.10) over an index/sector universe: 250-day new-high/new-low counts, universe-size-rescaled capitulation (-0.571) / floor (-0.857) / bull-confirmation (+0.357) ratio thresholds, S1-S4 major-bottom checklist (capitulation spike -> zero recross -> valid bullish divergence -> low-volume retest), P0-P6+PX state classification with two-sided trigger playbooks, plus index-level Impulse/value-zone/false-breakout reads; ships a SOX 30-member preset and offline price-file mode; every run also renders a concise chart-backed HTML dashboard (state badge, KPI tiles, price + breadth-ratio charts with thresholds, trigger cards) that links back to the full Markdown report
 - `monitor-gold` - gold bubble risk and macro signal analysis
@@ -201,7 +211,7 @@ Active packaged skills:
 - `monitor-us-market` - Chinese daily US market close scan with a conclusion-first summary card, hard length budget (<=300 lines), dynamic sector/theme ranking from same-day moves, threshold-based watchlist reporting, and a required new-dynamics radar for emerging themes outside the fixed pool
 - `research-stock` - orchestration across multiple analysis skills
 - `output-report-index` - explicit Markdown and HTML report index generator for `output/index.md` and `output/index.html`
-- `market-data-router` - routed market data fetch and fallback logic
+- `market-data-router` - routed market data fetch and fallback logic, plus the shared index valuation series cache (`output/cache/market-data/index-valuation/`) and percentile definition used by the index skills
 
 ## Orchestrator Notes
 
@@ -276,10 +286,17 @@ Primary sources used by the packaged skills:
 - Yahoo Finance (`yfinance`)
 - CFTC COT data
 - Web search for current market/news context
+- StockCheck index pages (weekly index-level TTM P/E and P/B for SOX / NDX / SPX), via `market-data-router/scripts/index_valuation.py`
+
+Index caliber conventions:
+
+- Nasdaq is always the Nasdaq-100 (NDX) across monitor-index-cycle, monitor-nhnl-bottom and monitor-index-valuation; the Nasdaq Composite has no usable index-level valuation series.
+- Index valuation percentiles come only from the shared cache and `index_valuation.windowed_percentile`; do not compute a separate percentile inside a report.
 
 Reference cache:
 
 - `output/cache/market-data/`
+- `output/cache/market-data/index-valuation/` - shared index valuation series (`{CODE}-pe.csv`, `{CODE}-pb.csv`, `{CODE}.meta.json`)
 
 ## Dependencies
 
