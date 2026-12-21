@@ -16,6 +16,7 @@ from pe_decompose import (  # noqa: E402
     classify_bear,
     decompose_cycle,
     implied_earnings_change,
+    implied_earnings_series,
     load_pe,
     run,
     smoothed_change,
@@ -59,6 +60,27 @@ class DecomposeTests(unittest.TestCase):
         # last 3 = 117..119 (mean 118); 13 weeks earlier 104..106 (mean 105)
         self.assertAlmostEqual(smoothed_change(series), round((118 / 105 - 1) * 100, 2))
         self.assertIsNone(smoothed_change(series[:10]))
+
+    def test_smoothed_change_uses_calendar_weeks_for_daily_and_monthly_series(self):
+        # Daily observations growing +1 per week: 13-week change must compare
+        # trailing 3 weeks against 13 weeks earlier, not 13 trading days earlier.
+        daily = [(date(2026, 1, 1) + timedelta(days=i), 100.0 + i / 7.0) for i in range(140)]
+        now_mean = 100.0 + 129.0 / 7.0
+        then_mean = 100.0 + 38.0 / 7.0
+        self.assertAlmostEqual(smoothed_change(daily), round((now_mean / then_mean - 1) * 100, 2))
+
+        # Monthly observations lack weekly resolution for a 3-week rolling window.
+        monthly = [(date(2025 + (m // 12), (m % 12) + 1, 1), 100.0 + m) for m in range(18)]
+        self.assertIsNone(smoothed_change(monthly))
+
+    def test_implied_earnings_series_ignores_pe_after_latest_price(self):
+        prices = [PricePoint(date(2026, 1, 2), 100.0), PricePoint(date(2026, 1, 9), 110.0)]
+        # 2026-01-12 is within max_gap_days=10 of 2026-01-09 but after the latest price.
+        pe = PeSeries([date(2026, 1, 2), date(2026, 1, 9), date(2026, 1, 12)], [20.0, 22.0, 50.0])
+
+        series = implied_earnings_series(prices, pe, max_gap_days=10)
+
+        self.assertEqual([d for d, _ in series], [date(2026, 1, 2), date(2026, 1, 9)])
 
 
 class ValuationCellTests(unittest.TestCase):
@@ -121,6 +143,27 @@ class CliTests(unittest.TestCase):
                        "--pe-column", "PE", "--seed-kind", "bear"])
 
         self.assertIn("| 熊市 | 2026-01-02 | 2026-03-02 | -40.00% | 40.0 | 20.0 | -50.0% | +20.0% | 估值杀 |", out)
+
+    def test_load_pe_honors_as_of_and_rejects_duplicate_dates(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pe = Path(temp_dir) / "pe.csv"
+            with pe.open("w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["date", "pe"])
+                writer.writerow(["2026-01-02", "40"])
+                writer.writerow(["2026-01-09", "35"])
+                writer.writerow(["2026-01-16", "30"])
+            truncated = load_pe(pe, as_of=date(2026, 1, 9))
+            self.assertEqual(truncated.dates, [date(2026, 1, 2), date(2026, 1, 9)])
+
+            dup = Path(temp_dir) / "dup.csv"
+            with dup.open("w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["date", "pe"])
+                writer.writerow(["2026-01-02", "40"])
+                writer.writerow(["2026-01-02", "41"])
+            with self.assertRaisesRegex(ValueError, "duplicate P/E date"):
+                load_pe(dup)
 
 
 if __name__ == "__main__":

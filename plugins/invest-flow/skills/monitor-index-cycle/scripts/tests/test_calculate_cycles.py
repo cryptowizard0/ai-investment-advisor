@@ -155,6 +155,19 @@ class FailedRallyVoidTests(unittest.TestCase):
         self.assertEqual([c.kind for c in result.cycles], ["bear"])
         self.assertEqual(result.voided[0].void_date, date(2026, 1, 5))
 
+    def test_nested_failed_rallies_cascade_void_on_same_day(self):
+        # Bear 100 -> 60, Rally1 60 -> 80, Bear2 80 -> 62 (>60), Rally2 62 -> 75,
+        # then a single close at 58 undercuts both 62 and 60 on 2026-01-06.
+        result = detect(series(100, 60, 80, 62, 75, 58), seed_kind="bear")
+
+        self.assertEqual([c.kind for c in result.cycles], ["bear"])
+        self.assertEqual((result.cycles[0].start_close, result.cycles[0].end_close), (100, 58))
+        self.assertEqual(len(result.voided), 2)
+        self.assertEqual(
+            [(r.start_close, r.peak_close, r.void_date) for r in result.voided],
+            [(60, 80, date(2026, 1, 6)), (62, 75, date(2026, 1, 6))],
+        )
+
     def test_rally_lasting_past_guard_is_protected(self):
         # Peak reached 200 days after the trough: a real (if weak) bull, so the
         # undercut at 59 (only 19.2% off the peak) leaves it running.

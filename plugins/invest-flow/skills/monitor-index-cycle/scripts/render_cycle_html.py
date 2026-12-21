@@ -20,6 +20,7 @@ import os
 import re
 import statistics
 import sys
+import warnings
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -30,6 +31,7 @@ REF_RE = re.compile(r"\s*\[[A-Z]+\d+\]")
 POSITION_RE = re.compile(r"^>\s*\*\*当前位置[：:](.+?)\*\*\s*$", re.M)
 NUM = r"[\d,]+(?:\.\d+)?"
 THRESHOLD = 0.20
+DEFAULT_GUARD_DAYS = 180
 KIND_TEXT = {"bull": "牛市", "bear": "熊市"}
 
 
@@ -139,6 +141,7 @@ def parse_position(text: str) -> dict | None:
     confirm = re.search(rf"(熊市|牛市)确认线\s*({NUM})", body)
     need = re.search(r"还需(下跌|上涨)\s*(\d+(?:\.\d+)?)%", body)
     if not (close and offset and confirm):
+        warnings.warn("当前位置行格式不完整，已跳过位置条渲染", stacklevel=2)
         return None
     void = re.search(rf"作废线\s*({NUM})", body)
     settle = re.search(rf"坐实线\s*({NUM})", body)
@@ -357,7 +360,7 @@ def pending_position_block(pos: dict) -> str:
             f'收盘超过坐实线，或坐实日之后再创本轮新高：坐实新牛市。</p></div>')
 
 
-def position_block(pos: dict | None) -> str:
+def position_block(pos: dict | None, threshold: float = THRESHOLD) -> str:
     """Where the latest close sits between the running extreme and the confirm line."""
     if not pos:
         return ""
@@ -371,7 +374,7 @@ def position_block(pos: dict | None) -> str:
     else:
         # Fall back to undoing the reversal threshold on the confirm line; this
         # can be off by one in the last digit because the line itself is rounded.
-        extreme = pos["confirm"] / (1 - THRESHOLD) if bear_line else pos["confirm"] / (1 + THRESHOLD)
+        extreme = pos["confirm"] / (1 - threshold) if bear_line else pos["confirm"] / (1 + threshold)
         extreme_text = fmt(extreme)
     lo, hi = sorted((pos["confirm"], extreme))
     w, left, right, track_y = 720, 14, 14, 34
@@ -712,8 +715,14 @@ def merge_takeaways(items: list[tuple[str, str]], computed: dict[str, tuple[str,
     return merged
 
 
+def _threshold_text(threshold: float) -> str:
+    pct_val = threshold * 100
+    return f"{pct_val:.0f}%" if abs(pct_val - round(pct_val)) < 1e-9 else f"{pct_val:.2f}".rstrip("0").rstrip(".") + "%"
+
+
 def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bear_href: str | None,
-                prices: list | None = None, pe: list | None = None, pe_source: str | None = None) -> str:
+                prices: list | None = None, pe: list | None = None, pe_source: str | None = None,
+                threshold: float = THRESHOLD, guard_days: int = DEFAULT_GUARD_DAYS) -> str:
     base = bull or bear
     if base is None:
         raise ValueError("至少需要一份牛市或熊市报告")
@@ -735,10 +744,11 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
             n = len([c for c in report["cycles"] if not c["current"]])
             tiles.append(tile(f'{KIND_TEXT[report["kind"]]}均值（{n} 轮）', pct(report["mean"]["amp"]),
                               f'平均持续 {days_text(report["mean"]["days"])}', report["kind"]))
+    thresh_text = _threshold_text(threshold)
     confirm = (lead or base)["confirm"]
     if confirm:
         tiles.append(tile(f'{confirm["kind"]}确认线', esc(confirm["level"]),
-                          "收盘触及即确认转向（close-to-close 20%）", "confirm"))
+                          f"收盘触及即确认转向（close-to-close {thresh_text}）", "confirm"))
 
     computed = {}
     pe_item = pe_takeaway(pe, (lead or base)["data_date"], pe_source)
@@ -768,8 +778,14 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
                    else f'<div class="verdict-sub">{inline_md(headline)}</div>')
     links = "".join(f'<a class="md-link" href="{h_}">{icon("doc")}{label}</a>'
                     for h_, label in ((bull_href, "牛市完整报告"), (bear_href, "熊市完整报告")) if h_)
-    void_note = (f'<p class="note">熊市里涨满 20% 但半年内又跌破起涨点、且没超过熊市起点的反弹已作废、并入熊市'
-                 f'（共 {len(voided)} 段，图中空心圆标出见顶位置）。</p>' if voided else "")
+    guard_label = "半年" if guard_days == DEFAULT_GUARD_DAYS else f"{guard_days} 天"
+    eyebrow_void = f" · {guard_label}内失败的反弹作废" if guard_days > 0 else " · 未启用失败反弹作废"
+    footer_void = (
+        f"涨满 {thresh_text} 后{guard_label}内跌破起涨点、且没超过前一轮熊市起点的牛市作废并入熊市；"
+        if guard_days > 0 else ""
+    )
+    void_note = (f'<p class="note">熊市里涨满 {thresh_text} 但{guard_label}内又跌破起涨点、且没超过熊市起点的反弹已作废、并入熊市'
+                 f'（共 {len(voided)} 段，图中空心圆标出见顶位置）。</p>' if voided and guard_days > 0 else "")
     dates = [r["data_date"] for r in (bull, bear) if r and r["data_date"]]
     analysis = [r["analysis_date"] for r in (bull, bear) if r and r["analysis_date"]]
 
@@ -779,7 +795,7 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
 <title>{esc(base["name"])} 牛熊周期速览 {esc(max(analysis, default=""))}</title>
 <style>{CSS}</style></head>
 <body><main>
-<p class="eyebrow">指数牛熊周期速览 · 收盘价 close-to-close 20% 反转确认 · 半年内失败的反弹作废</p>
+<p class="eyebrow">指数牛熊周期速览 · 收盘价 close-to-close {thresh_text} 反转确认{eyebrow_void}</p>
 <section class="panel">
   <header class="panel-head">
     <div><h1>{esc(base["name"])} · 牛熊周期</h1>
@@ -791,7 +807,7 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
     <div><div class="verdict-title">{status_title}</div>
     {verdict_sub}</div>
   </div>
-  {position_block(position)}
+  {position_block(position, threshold=threshold)}
   {timeline}
   {void_note}
   <div class="tiles">{"".join(tiles)}</div>
@@ -800,7 +816,7 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
   <div class="sides">{bull_html}{bear_html}</div>
   <p class="note">本轮终止日为截至数据日的暂定极值日，尚未确认最终峰/谷，不计入历史均值。</p>
 </section>
-<footer>口径：指数收盘价 close-to-close 反转 20% 确认牛熊；涨满 20% 后半年内跌破起涨点、且没超过前一轮熊市起点的牛市作废并入熊市；持续天数为自然日；P/E 只作估值注释，不参与判定。原因、估值与来源见完整报告。<br>
+<footer>口径：指数收盘价 close-to-close 反转 {thresh_text} 确认牛熊；{footer_void}持续天数为自然日；P/E 只作估值注释，不参与判定。原因、估值与来源见完整报告。<br>
 本表为公开数据的客观整理与周期统计，不构成投资建议。</footer>
 </main><div id="tip" role="tooltip"></div>
 <script type="application/json" id="cycle-data">{payload}</script>
@@ -959,6 +975,10 @@ def run(argv: list[str]) -> Path:
                              "PE TTM vs historical-median takeaway")
     parser.add_argument("--pe-column", default="pe", help="P/E column in --pe-file (default: pe)")
     parser.add_argument("--pe-source", help="source label for the P/E series, e.g. 'StockCheck SOX.GI 周度'")
+    parser.add_argument("--threshold", type=float, default=THRESHOLD,
+                        help="close-to-close reversal threshold used in the reports (default: 0.20)")
+    parser.add_argument("--guard-days", type=int, default=DEFAULT_GUARD_DAYS,
+                        help="failed-rally guard days used in the reports (default: 180; 0 = disabled)")
     parser.add_argument("--output", help="HTML path (default: monitor-index-cycle-{CODE}.html next to the reports)")
     args = parser.parse_args(argv)
 
@@ -984,11 +1004,17 @@ def run(argv: list[str]) -> Path:
         series = load_pe(Path(args.pe_file), pe_column=args.pe_column)
         pe = list(zip(series.dates, series.values))
 
+    if not 0 < args.threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    if args.guard_days < 0:
+        raise ValueError("guard-days must be zero or positive")
+
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render_page(bull, bear,
                                href(bull_md, out) if bull else None,
                                href(bear_md, out) if bear else None,
-                               prices, pe, args.pe_source), encoding="utf-8")
+                               prices, pe, args.pe_source,
+                               threshold=args.threshold, guard_days=args.guard_days), encoding="utf-8")
     return out
 
 

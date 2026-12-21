@@ -98,7 +98,12 @@ def pe_at_turn(day: date, close: float, pe: PeSeries, closes: Closes,
     return close / earnings, earnings, True
 
 
-def load_pe(path: Path, date_column: str = "date", pe_column: str = "pe") -> PeSeries:
+def load_pe(
+    path: Path,
+    date_column: str = "date",
+    pe_column: str = "pe",
+    as_of: date | None = None,
+) -> PeSeries:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         if not reader.fieldnames:
@@ -114,14 +119,18 @@ def load_pe(path: Path, date_column: str = "date", pe_column: str = "pe") -> PeS
             if not raw:
                 continue
             try:
+                obs_date = parse_date(row[date_key])
                 value = float(raw.replace(",", ""))
             except ValueError as exc:
                 raise ValueError(f"invalid P/E row {line_number}: {raw!r}") from exc
-            if value > 0:
-                rows.append((parse_date(row[date_key]), value))
-    rows.sort()
+            if value > 0 and (as_of is None or obs_date <= as_of):
+                rows.append((obs_date, value))
+    rows.sort(key=lambda item: item[0])
     if len(rows) < 2:
         raise ValueError("at least two positive P/E rows are required")
+    for (prev_date, _), (curr_date, _) in zip(rows, rows[1:]):
+        if prev_date == curr_date:
+            raise ValueError(f"duplicate P/E date: {curr_date}")
     return PeSeries([d for d, _ in rows], [v for _, v in rows])
 
 
@@ -212,8 +221,13 @@ def implied_earnings_series(prices: Sequence[PricePoint], pe: PeSeries,
     """Index close / P/E on each P/E observation date that has a close."""
     by_date = {p.date: p.close for p in prices}
     dates = sorted(by_date)
+    if not dates:
+        return []
+    latest_price_date = dates[-1]
     out = []
     for day, value in zip(pe.dates, pe.values):
+        if day > latest_price_date:
+            continue
         index = bisect.bisect_right(dates, day) - 1
         if index < 0 or (day - dates[index]).days > max_gap_days:
             continue
@@ -223,11 +237,26 @@ def implied_earnings_series(prices: Sequence[PricePoint], pe: PeSeries,
 
 def smoothed_change(series: list[tuple[date, float]], weeks: int = 13,
                     window: int = 3) -> float | None:
-    if len(series) < weeks + window:
+    """Percentage change between the trailing ``window``-week average and the
+    ``window``-week average ending ``weeks`` weeks earlier (calendar dates)."""
+    if not series or weeks <= 0 or window <= 0:
         return None
-    values = [v for _, v in series]
-    now = sum(values[-window:]) / window
-    then = sum(values[-weeks - window:-weeks]) / window
+    ordered = sorted(series, key=lambda item: item[0])
+    end_date = ordered[-1][0]
+    then_end = end_date - timedelta(weeks=weeks)
+    if ordered[0][0] > then_end - timedelta(weeks=window - 1):
+        return None
+    now_start = end_date - timedelta(weeks=window)
+    then_start = then_end - timedelta(weeks=window)
+    now_values = [v for d, v in ordered if now_start < d <= end_date]
+    then_values = [v for d, v in ordered if then_start < d <= then_end]
+    min_points = 1 if window == 1 else 2
+    if len(now_values) < min_points or len(then_values) < min_points:
+        return None
+    now = sum(now_values) / len(now_values)
+    then = sum(then_values) / len(then_values)
+    if then == 0:
+        return None
     return round((now / then - 1) * 100, 2)
 
 
@@ -266,7 +295,7 @@ def render_markdown(rows: list[dict[str, object]], cell: dict[str, object] | Non
             f"- 前一轮熊市：P/E {num(cell['bear_pe_change_pct'], '+.1f')}%，"
             f"隐含 TTM 盈利 {num(cell['bear_earnings_change_pct'], '+.1f')}%",
             f"- 最新 P/E {num(cell['latest_pe'], '.1f')}（{cell['latest_pe_date'] or '—'}）；"
-            f"隐含 TTM 盈利近 13 周（3 期平滑）{num(cell['earnings_trend_13w_pct'], '+.1f')}%",
+            f"隐含 TTM 盈利近 13 周（3 周平滑）{num(cell['earnings_trend_13w_pct'], '+.1f')}%",
             f"- 所在格：**{cell['cell'] or '数据不足'}**"
             "（历史作废率：估值已重置约 18%，其他格约 50%；只作概率修正，不参与判定）",
         ]
@@ -295,7 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
 def run(argv: list[str] | None = None) -> str:
     args = build_parser().parse_args(argv)
     prices = load_prices(args.prices_file, as_of=args.as_of)
-    pe = load_pe(args.pe_file, pe_column=args.pe_column)
+    pe = load_pe(args.pe_file, pe_column=args.pe_column, as_of=args.as_of)
     result = detect(prices, args.threshold, args.seed_kind, args.guard_days)
     closes = Closes.of(prices)
     rows = [decompose_cycle(c, pe, closes, args.max_gap_days) for c in result.cycles]

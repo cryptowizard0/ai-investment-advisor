@@ -285,14 +285,18 @@ def detect(
             if point.close >= extreme.close * (1.0 + threshold):
                 legs.append(_Leg("bear", start, extreme, confirmed, point.date))
                 state, start, extreme, confirmed = "bull", extreme, point, point.date
-            elif (guard_days and len(legs) >= 2 and legs[-1].kind == "bull"
-                  and legs[-2].kind == "bear"
-                  and _rally_failed(legs[-1].start, legs[-1].end, legs[-2].start,
-                                    point.close, guard_days)):
+
+        # Cascade failed-rally voiding whenever we are in a bear (whether we
+        # stayed in one, just confirmed one, or just voided a nested rally).
+        if state == "bear" and guard_days:
+            while (len(legs) >= 2 and legs[-1].kind == "bull"
+                   and legs[-2].kind == "bear"
+                   and _rally_failed(legs[-1].start, legs[-1].end, legs[-2].start,
+                                     point.close, guard_days)):
                 bull = legs.pop()
                 bear = legs.pop()
                 void(bull.start, bull.end, bull.start_confirmed, point.date)
-                state, start, extreme, confirmed = "bear", bear.start, point, bear.start_confirmed
+                start, extreme, confirmed = bear.start, point, bear.start_confirmed
 
     cycles = [
         _make_cycle(leg.kind, leg.start, leg.end, "completed", leg.end_confirmed)

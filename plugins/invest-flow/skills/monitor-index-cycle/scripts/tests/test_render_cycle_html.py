@@ -246,6 +246,27 @@ class TakeawayTests(unittest.TestCase):
             no_pe = rh.run(["--report", str(bull)]).read_text(encoding="utf-8")
             self.assertIn(rh.PE_MISSING[0], no_pe)
 
+    def test_custom_threshold_and_guard_days_reflected_in_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            short = BULL.replace("较本轮最高收盘 27,093.90（2026-06-02）−9.78%", "较本轮最高收盘 −9.78%")
+            bull.write_text(short, encoding="utf-8")
+            page = rh.run(["--report", str(bull), "--threshold", "0.25", "--guard-days", "0"]).read_text(
+                encoding="utf-8")
+            self.assertIn("close-to-close 25%", page)
+            self.assertIn("未启用失败反弹作废", page)
+            self.assertNotIn("20%", page)
+            # 21675.12 / (1 - 0.25) = 28900.16
+            self.assertIn("本轮最高收盘 28,900.16", page)
+
+    def test_malformed_position_line_emits_warning(self) -> None:
+        broken = "\n".join(
+            "> **当前位置：格式不完整。**" if line.startswith("> **当前位置") else line
+            for line in BULL.splitlines()
+        )
+        with self.assertWarns(UserWarning):
+            self.assertIsNone(rh.parse_position(broken))
+
 
 if __name__ == "__main__":
     unittest.main()
