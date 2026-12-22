@@ -1,16 +1,18 @@
 ---
 name: monitor-nhnl-bottom
-description: "Elder-style NH-NL breadth state machine for major-bottom detection and top-exhaustion warning on an index or sector universe: 250-day new-high/new-low counts, capitulation spikes, valid bullish divergences, bull-confirmation thresholds rescaled by universe size, plus index-level Impulse/value-zone/false-breakout reads. Use for 探底状态机, 新高新低指标, NH-NL 宽度分析, 判断大底/投降/牛市确认, 判断当前处于熊市开端还是牛市回调, or monitoring SOX/纳指/行业指数 breadth."
+description: "Elder-style NH-NL breadth state machine for major-bottom detection and top-exhaustion warning on an index or sector universe: 252-day new-high/new-low counts, capitulation spikes, valid bullish divergences, breadth bull-confirmation thresholds rescaled by universe size, plus index-level Impulse/value-zone/false-breakout reads. Auxiliary breadth read alongside monitor-index-cycle. Use for 探底状态机, 新高新低指标, NH-NL 宽度分析, 判断大底/投降/宽度确认, 判断当前处于宽度转熊预警还是宽度回调, or monitoring SOX/NDX/行业指数 breadth."
 ---
 
 # NH-NL Breadth Bottom State Machine
 
-基于埃尔德《以交易为生 II：卖出的艺术》第 10 章"探索底部"（Groping for a Bottom）的宽度状态机：对一个指数/行业样本自算 250 日新高−新低（NH-NL），把书中面向全美股的绝对阈值等比换算到任意样本规模，输出"当前处于探底状态机哪个阶段"的可复核判定。既判大底（S1-S4），也报顶部预警（新高衰竭）。
+基于埃尔德《以交易为生 II：卖出的艺术》第 10 章"探索底部"（Groping for a Bottom）的宽度状态机：对一个指数/行业样本自算 **252 个交易日（约 52 周）** 新高−新低（NH-NL），把书中面向全美股的绝对阈值等比换算到任意样本规模，输出"当前处于宽度状态机哪个阶段"的可复核判定。既判大底（S1-S4），也报顶部预警（新高衰竭）。
 
-输出目录：`./output/monitor/`，每次产出两份（文件已存在则加 `(1)` 后缀，不覆盖）：
+**角色边界**：指数价格层的牛熊大方向以 `monitor-index-cycle` 为主；本 skill 作为**宽度辅助工具**，反映成分股内部健康度与顶底拐点，其状态名称（如宽度牛市确认、宽度转熊预警）不等同于指数价格 ±20% 牛熊判定。
 
-- 完整报告：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.md`（LABEL 如 SOX）
-- HTML 速览页：`monitor-nhnl-bottom-{LABEL}-{YYYY-MM-DD}.html`，与 md 同名同目录，**一份报告一页**（同一轮跑多个指数也各出各的）。速览页只放结论、图表与触发器，右上角"查看完整报告"链接指回 md
+输出目录：`./output/monitor/`，命名与 `monitor-index-cycle`、`monitor-index-valuation` 统一为大写标准代码 + 分析日期 `{CODE}-{YYYY-MM-DD}`，每次产出两份（文件已存在则加 `(1)` 后缀，不覆盖）：
+
+- 完整报告：`monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.md`（`{CODE}` 如 `SOX`、`NDX`）
+- HTML 速览页：`monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.html`，与 md 同名同目录，**一份报告一页**（同一轮跑多个指数也各出各的）。速览页只放结论、图表与触发器，右上角"查看完整报告"链接指回 md
 
 ## 核心口径（不可混用）
 
@@ -19,18 +21,18 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 - 比率化：`weekly_ratio = Σ5日(日净值/当日可判家数)`，取值 [-5, +5]，用于跨样本移植阈值。
 - 阈值（比率 | 折算到 N 家样本的家次 = 比率 × N）：投降线 −0.571（书中 −4000）、历史极限 −0.857（书中 −6000）、牛市确认 +0.357（书中 +2500）。换算是操作化取值，非书中原文。
 
-## 状态机（P0-P6 + 判定期）
+## 状态机（P0-P6 + 判定期，均为宽度层状态）
 
 | 状态 | 判据 | 动作含义 |
 |---|---|---|
-| P1 投降 | 周比率 ≤ −0.571 | 平空、列购物清单，不接飞刀 |
-| P2 生还 | 投降后回正（上穿 0） | 停新空，等背离 |
-| P3 大底背离 | 价格新低 + 比率低点浅 ≥40% + 两底间回正 | 战略转多，允许试仓 |
-| P4 战术确认 | P3 后日线 NH-NL 二次上穿新低线（双螺旋） | 买入窗口 |
-| P5 牛市确认 | 近 4 周比率 ≥ +0.357 | 波段做多为主 |
-| P6 牛市回调 | 26 周内有确认、当前回落未枯竭 | 回调至价值区买回 |
-| P0 熊市初段 | 连续 ≥3 周零新高 且 新低已出现 | 持空/防守 |
-| PX 判定期 | 零新高但也零新低 | 挂两侧触发器，等裁决 |
+| P1 宽度投降 | 周比率 ≤ −0.571 | 平空、列购物清单，不接飞刀 |
+| P2 宽度生还 | 投降后回正（上穿 0） | 停新空，等背离 |
+| P3 宽度底背离 | 价格新低 + 比率低点浅 ≥40% + 两底间回正 | 战略转多，允许试仓 |
+| P4 宽度战术确认 | P3 后日线 NH-NL 二次上穿新低线（双螺旋） | 买入窗口 |
+| P5 宽度牛市确认 | 近 4 周比率 ≥ +0.357 | 波段做多为主 |
+| P6 宽度回调 | 26 周内有确认、当前回落未枯竭 | 回调至价值区买回 |
+| P0 宽度转熊预警 | 连续 ≥3 周零新高 且 新低已出现 | 持空/防守 |
+| PX 宽度判定期 | 零新高但也零新低 | 挂两侧触发器，等裁决 |
 
 双螺旋交叉只在 P3 成立后才有信号意义，平时的例行交叉是噪音。
 
@@ -38,9 +40,9 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 
 ### 1. 确定样本与基准
 
-- 内置 `--preset sox`（30 成分，2026-07-17 Invesco SOXQ 持仓口径；调仓后需更新脚本内清单）。
-- 其他指数/行业：整理成分清单为一行一个 ticker 的文本文件，用 `--tickers-file` + `--index-symbol`。样本 <20 时先警告用户颗粒过粗。
-- 纳指统一用纳斯达克 100（NDX 成分 + `--index-symbol ^NDX`），与 `monitor-index-cycle`、`monitor-index-valuation` 同口径。
+- 内置 `--preset sox`（30 成分，2026-07-17 Invesco SOXQ 持仓口径）与 `--preset ndx`（101 证券 / 100 家公司，2026-12-21 Nasdaq 年度调仓口径，清单位于 `assets/ndx-constituents.txt`；调仓后需更新）。
+- 其他指数/行业：整理成分清单为一行一个 ticker 的文本文件，用 `--tickers-file` + `--index-symbol` + `--label {CODE}`（脚本会自动将 `{CODE}` 规范为大写）。样本 <20 时先警告用户颗粒过粗。
+- 纳指统一用纳斯达克 100（`--preset ndx`，对应 `^NDX`），与 `monitor-index-cycle`、`monitor-index-valuation` 同口径。
 
 ### 2. 运行脚本
 
@@ -53,10 +55,10 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
   --format markdown
 ```
 
-- 需要至少 lookback+250 个交易日历史（默认 `--start 2021-01-01`）。
+- 需要至少 lookback+252 个交易日历史（默认 `--start 2021-01-01`，`--lookback 252`）。
 - 离线复现/回测用 `--prices-file`（宽表收盘 CSV）+ `--index-file`。
 - `--as-of` 可截断到历史日期做事后验证。
-- `--cache-dir` 必传：它写出的 `nhnl_daily_{LABEL}.csv` 是第 5 步 HTML 速览页的图表数据源。
+- `--cache-dir` 必传：它写出的 `nhnl_daily_{CODE}.csv` 是第 5 步 HTML 速览页的图表数据源。
 
 ### 3. 人工复核（脚本不替你判断的部分）
 
@@ -98,7 +100,7 @@ python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.p
 - 中文输出；NH-NL、Impulse、EMA 等术语保留英文。
 - 报告开头必须有**"一分钟白话速读"**：3-5 条大白话结论（数人头/红绿灯等比喻，不出现术语），读者只看这节就能明白状态与该做什么；技术细节放后面各节。
 - 必须包含：分析日期、数据截止日、样本与口径、阈值表（比率+折算家次）、状态判定、近 8 周宽度表、历史事件、指数层读数、人工复核结论、两侧触发器。
-- 免责声明：`本报告为公开数据的宽度统计与状态判读，不构成投资建议。`
+- 免责声明：`本报告为成分股宽度状态判读（辅助 monitor-index-cycle 观察顶底拐点，不等同于指数价格牛熊判定），不构成投资建议。`
 - 每次都要交付 HTML 速览页，并在回复里同时给出 md 与 html 的路径。
 
 ## Resources

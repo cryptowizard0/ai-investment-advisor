@@ -1,6 +1,6 @@
 # {{INDEX_NAME}}历史熊市周期
 
-> **分析日期：{{ANALYSIS_DATE}}；市场数据截至 {{MARKET_DATA_DATE}} 收盘。**
+> **分析日期：{{ANALYSIS_DATE}}；行情数据截至：{{MARKET_DATA_DATE}}。**
 >
 > **结论：{{ONE_LINE_CONCLUSION}}** {{CONCLUSION_DETAIL，含"当前牛市确认线为 **数值**"；若无进行中熊市则写"当前熊市确认线为 **数值**"}}
 >

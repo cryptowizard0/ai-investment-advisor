@@ -60,13 +60,16 @@ class PeSeries:
             return None
         return self.dates[index], self.values[index]
 
-    def percentile(self, value: float, day: date, years: int) -> tuple[float, date] | None:
-        """Shared-definition percentile of ``value`` among observations in the
+    def percentile_ranked(self, value: float, day: date, years: int) -> iv.Ranked | None:
+        """Shared-definition ranked percentile among observations in the
         ``years`` before ``day`` (``day`` itself excluded: only what was known
-        before the turning point), plus the first observation date actually
-        used. ``years=0`` uses all prior observations."""
-        ranked = iv.windowed_percentile(value, iv.Series(self.dates, self.values),
-                                        day, years, include_end=False)
+        before the turning point). ``years=0`` uses all prior observations."""
+        return iv.windowed_percentile(value, iv.Series(self.dates, self.values),
+                                      day, years, include_end=False)
+
+    def percentile(self, value: float, day: date, years: int) -> tuple[float, date] | None:
+        """Back-compatible (percentile, window_start) tuple."""
+        ranked = self.percentile_ranked(value, day, years)
         if ranked is None:
             return None
         return ranked.percentile, ranked.window_start
@@ -200,8 +203,10 @@ def valuation_cell(result: CycleResult, pe: PeSeries, prices: Sequence[PricePoin
         return None
     closes = Closes.of(prices)
     bear_row = decompose_cycle(bear, pe, closes, max_gap_days)
-    ranked = pe.percentile(trough[0], current.start.date, percentile_years)
-    pct, window_start = ranked if ranked else (None, None)
+    ranked = pe.percentile_ranked(trough[0], current.start.date, percentile_years)
+    pct = ranked.percentile if ranked else None
+    window_start = ranked.window_start if ranked else None
+    window_label = iv.window_label(percentile_years, ranked)
     earnings = bear_row["earnings_change_pct"]
     if earnings is None or pct is None:
         cell = None
@@ -219,6 +224,7 @@ def valuation_cell(result: CycleResult, pe: PeSeries, prices: Sequence[PricePoin
         "trough_pe": round(trough[0], 2),
         "trough_pe_percentile": round(pct, 1) if pct is not None else None,
         "percentile_years": percentile_years,
+        "percentile_window_label": window_label,
         "percentile_window_start": window_start.isoformat() if window_start else None,
         "bear_pe_change_pct": bear_row["pe_change_pct"],
         "bear_earnings_change_pct": earnings,
@@ -302,7 +308,10 @@ def render_markdown(rows: list[dict[str, object]], cell: dict[str, object] | Non
     if any(row["start_pe_estimated"] or row["end_pe_estimated"] for row in rows):
         lines += ["", "`≈`：P/E 观测日早于拐点日，按“拐点收盘 ÷ 观测日隐含 TTM 盈利”估算，假设期间盈利不变。"]
     if cell:
-        window_label = f"{cell['percentile_years']} 年" if cell["percentile_years"] > 0 else "全样本"
+        window_label = str(
+            cell.get("percentile_window_label")
+            or (f"{cell['percentile_years']} 年" if cell["percentile_years"] > 0 else "全样本")
+        )
         heading = (
             "本轮反弹（牛市待确认）的估值格："
             if cell["stage"] == "pending" else "本轮牛市（已坐实）的估值格："

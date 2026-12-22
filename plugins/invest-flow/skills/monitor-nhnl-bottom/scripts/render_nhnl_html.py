@@ -29,9 +29,9 @@ from build_nhnl import (  # noqa: E402
 CHART_WEEKS = 52
 STATE_ORDER = ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "PX", "NEUTRAL"]
 STATE_SHORT = {
-    "P0": "熊市初段", "P1": "投降", "P2": "生还", "P3": "大底背离",
-    "P4": "战术确认", "P5": "牛市确认", "P6": "牛市回调", "PX": "判定期",
-    "NEUTRAL": "中性",
+    "P0": "宽度转熊预警", "P1": "宽度投降", "P2": "宽度生还", "P3": "宽度底背离",
+    "P4": "宽度战术确认", "P5": "宽度牛市确认", "P6": "宽度回调", "PX": "宽度判定期",
+    "NEUTRAL": "宽度中性",
 }
 STATE_ACTION = {
     "P0": "持空/防守，不买",
@@ -350,7 +350,7 @@ def ratio_chart(slug: str, weeks: pd.DataFrame, n_universe: int) -> str:
         bars.append(f'<rect class="{cls}" x="{x - bar_w / 2:.1f}" y="{y0:.1f}" '
                     f'width="{bar_w:.1f}" height="{max(y1 - y0, 0.8):.1f}" rx="1.5"/>')
     lines = []
-    for value, label in ((RATIO_BULL_CONFIRM, "牛市确认线"), (RATIO_CAPITULATION, "投降线")):
+    for value, label in ((RATIO_BULL_CONFIRM, "宽度确认线"), (RATIO_CAPITULATION, "投降线")):
         count = value * n_universe
         lines.append(
             f'<line class="threshold" x1="{left}" x2="{w - right}" y1="{y(value):.1f}" y2="{y(value):.1f}"/>'
@@ -594,7 +594,7 @@ def render_page(panel: dict, md_href: str) -> str:
 <p class="eyebrow">NH-NL 宽度状态速览 · 数人头看底部：每周有多少成分股创一年新高、多少创一年新低</p>
 {render_panel(panel, md_href, slug)}
 <footer>口径：252 日新高/新低，周线 = 日值 5 日滚动求和；阈值按样本数等比换算，为操作化取值。细节、人工复核与历史回顾见完整报告。<br>
-本报告为公开数据的宽度统计与状态判读，不构成投资建议。</footer>
+本报告为成分股宽度状态判读（辅助 monitor-index-cycle 观察顶底拐点，不等同于指数价格牛熊判定），不构成投资建议。</footer>
 </main><div id="tip" role="tooltip"></div>
 <script type="application/json" id="nhnl-data">{payload}</script>
 <script>{JS}</script></body></html>
@@ -620,7 +620,7 @@ def run(argv: list[str]) -> Path:
                     "from one finished NH-NL report and its build_nhnl.py breadth CSV.")
     parser.add_argument("--report", required=True, help="finished Markdown report")
     parser.add_argument("--breadth", required=True,
-                        help="nhnl_daily_{LABEL}.csv written by build_nhnl.py --cache-dir")
+                        help="nhnl_daily_{CODE}.csv written by build_nhnl.py --cache-dir")
     parser.add_argument("--output", help="HTML path (default: the report path with .html; "
                                          "existing files get a (1) suffix)")
     args = parser.parse_args(argv)

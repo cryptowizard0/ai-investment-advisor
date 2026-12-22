@@ -421,7 +421,7 @@ def build_parser() -> argparse.ArgumentParser:
     show = sub.add_parser("show", help="current value and trailing percentiles")
     show.add_argument("--code", action="append", required=True)
     show.add_argument("--metric", default="pe", help="comma list, e.g. pe,pb")
-    show.add_argument("--years", default="5,10", help="comma list of window years; 0 = full")
+    show.add_argument("--years", default="10", help="comma list of window years; 0 = full (default: 10)")
     show.add_argument("--as-of", help="YYYY-MM-DD")
     show.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
     show.set_defaults(func=cmd_show)

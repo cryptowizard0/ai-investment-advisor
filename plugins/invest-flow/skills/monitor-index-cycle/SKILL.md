@@ -5,15 +5,13 @@ description: "Create, verify, and update stock-index bull/bear market cycle tabl
 
 # Index Bull/Bear Cycle Tracking
 
-建立或原地更新指数牛熊周期表。价格周期统一用收盘价确认：涨跌满 20% 当天触发转向观察；但熊市底部涨满 20% 后，在站上前一轮熊市起点或起涨满半年（180 天）后再创新高之前，**不提前标注“牛市”，统一标注为“反弹（牛市待确认）”**；若半年内跌破起涨点、且没超过前一轮熊市起点，该段反弹作废并入前一轮熊市。P/E 只用于峰谷注释、估值/盈利拆分和反弹转牛的概率修正，不参与牛熊判定。
+建立或更新指数牛熊周期表。本 skill 负责**价格层的牛熊大方向定性**（与宽度辅助工具 `monitor-nhnl-bottom` 分工明确）：统一用收盘价确认，涨跌满 20% 当天触发转向观察；但熊市底部涨满 20% 后，在站上前一轮熊市起点或起涨满半年（180 天）后再创新高之前，**不提前标注“牛市”，统一标注为“反弹（牛市待确认）”**；若半年内跌破起涨点、且没超过前一轮熊市起点，该段反弹作废并入前一轮熊市。P/E 只用于峰谷注释、估值/盈利拆分和反弹转牛的概率修正，不参与牛熊判定。
 
-输出目录：`./output/monitor/`
+输出目录：`./output/monitor/`（命名与 `monitor-nhnl-bottom`、`monitor-index-valuation` 统一为大写标准代码 + 分析日期 `{CODE}-{YYYY-MM-DD}`；同日重复生成按仓库惯例追加 `(1)`、`(2)`）：
 
-- 牛市：`monitor-index-cycle-bull-{CODE}.md`
-- 熊市：`monitor-index-cycle-bear-{CODE}.md`
-- 速览页：`monitor-index-cycle-{CODE}.html`（牛熊合一，**一个指数一页**）
-
-文件名保持稳定，分析日期与行情截止日写在正文中，后续直接更新同一文件；速览页随 md 原地覆盖。
+- 牛市：`monitor-index-cycle-bull-{CODE}-{YYYY-MM-DD}.md`
+- 熊市：`monitor-index-cycle-bear-{CODE}-{YYYY-MM-DD}.md`
+- 速览页：`monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`（牛熊合一，与当日牛熊两份 md 配对）
 
 ## 运行频率与报告触发
 
@@ -81,12 +79,13 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py \
 - **P/E 回撤不能判定熊市，P/E 上涨也不能判定牛市。** 牛熊确认和作废只看指数收盘价；估值格只修正结局概率。
 - 用当期公开资料解释主要驱动，并区分已证实事实、媒体归因和自己的推断。
 
-### 5. 原地更新两个报告
+### 5. 输出两个报告（按日期命名）
 
 - 已完成周期：终止日写真实峰/谷日；持续天数按自然日差；幅度按峰谷收盘价计算。
 - 当前周期：终止日列写“截至截止日的最高/最低收盘日”，并在脚注明尚未确认最终极值。
 - 历史均值只包含已完成周期；当前未完成周期不得纳入。
-- 正文顶部同时标注“分析日期”和“行情数据截至日期”。
+- 正文顶部使用统一格式标注分析日期与行情截止日：`> **分析日期：YYYY-MM-DD；行情数据截至：YYYY-MM-DD。**`（与 `monitor-nhnl-bottom`、`monitor-index-valuation` 一致）。
+- 完整报告按当日生成快照：`monitor-index-cycle-bull-{CODE}-{YYYY-MM-DD}.md` 与 `monitor-index-cycle-bear-{CODE}-{YYYY-MM-DD}.md`（`{CODE}` 统一大写标准代码）。
 - 若 20% 反转已确认，关闭上一周期，并在另一张表新增从该峰/谷回溯开始的当前周期。
 - 若有反弹被作废：从牛市表删掉那一行，熊市表把前后两段合并成一段（起点取前一段，终点取新低），并在熊市表"作废的反弹"附表里登记；牛市表序号随之重排。
 - 当前处于 `pending`（反弹、牛市待确认）状态时，**结论与标题不得直接标成“牛市”**，统一用“反弹（牛市待确认）”或“熊市反弹”等话术；牛市表加 `## 当前反弹：能否升级为牛市` 一节，写四条线、结局概率（`references/methodology.md` 第 2.2 节）和估值格（第 4.2 节）；正式转牛坐实后删掉这一节。
@@ -101,11 +100,11 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py \
 
 ### 6. 生成 HTML 速览页
 
-两个 md 都更新完后运行一次（`--report` 给牛熊任一份即可，另一份按文件名自动找到；默认输出 `monitor-index-cycle-{CODE}.html`，原地覆盖）：
+两个 md 都定稿后运行一次（`--report` 给当日牛熊任一份即可，另一份按文件名自动找到；默认输出同目录配对的 `monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`）：
 
 ```bash
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py \
-  --report output/monitor/monitor-index-cycle-bull-{CODE}.md \
+  --report output/monitor/monitor-index-cycle-bull-{CODE}-{YYYY-MM-DD}.md \
   --cycles-json cycles.json \
   --prices-file prices.csv \
   --pe-file output/cache/market-data/index-valuation/SOX-pe.csv --pe-source "StockCheck SOX.GI 周度"
@@ -123,7 +122,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.
 
 - 独立复算：幅度、持续天数、20% 阈值和最新回撤。
 - 检查牛市终点是否与熊市起点一致、熊市终点是否与下一轮牛市起点一致。
-- 检查当前行没有误纳入历史均值，文件名没有日期，且报告中的截止日为最新完整交易日。
+- 检查当前行没有误纳入历史均值，文件名符合 `{CODE}-{YYYY-MM-DD}`（大写代码 + 分析日期），且报告中的截止日为最新完整交易日。
 - 检查作废清单与熊市表合并一致：每段作废的反弹都落在某一段熊市的起止日之间，牛市表里不再出现它。
 - 每个关键数字和原因都应有来源；无法确认时写“不确定”。
 
@@ -138,7 +137,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.
 
 - `scripts/calculate_cycles.py`：用日频收盘价、反转阈值和失败反弹作废规则识别已完成及当前牛熊周期，输出作废清单和反弹（牛市待确认）/坐实状态。
 - `scripts/pe_decompose.py`：按同源 P/E 序列把每段周期拆成估值变化与隐含盈利变化，并给出当前反弹（牛市待确认）的估值格。
-- `scripts/render_cycle_html.py`：从定稿的牛熊两份 md（可选收盘 CSV）生成一个指数一页的 HTML 速览页，含全历史牛熊总图（原地覆盖）。
+- `scripts/render_cycle_html.py`：从定稿的牛熊两份 md（可选收盘 CSV 与 `--cycles-json`）生成当日配对的 HTML 速览页，含全历史牛熊总图。
 - `references/methodology.md`：确认与作废规则及取值依据、反弹（牛市待确认）与结局概率、P/E 拆分与估值格、均值口径、更新检查表。
 - `assets/monitor-index-cycle-bull-template.md`：新指数牛市表模板。
 - `assets/monitor-index-cycle-bear-template.md`：新指数熊市表模板。

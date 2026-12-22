@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Elder NH-NL breadth state machine (Sell & Sell Short ch.10, "Groping for a Bottom").
 
-Computes 250-session new-high/new-low breadth over a stock universe, rescales
+Computes 252-session new-high/new-low breadth over a stock universe, rescales
 Elder's US-wide absolute thresholds into universe-size-independent ratios,
 evaluates the S1-S4 major-bottom checklist plus the P0-P6 state machine, and
 adds index-level reads (Impulse System, value zone, autoenvelope, false
@@ -35,18 +35,31 @@ SOX_UNIVERSE = [
     "ON", "GFS", "ENTG", "MTSI", "RMBS", "SWKS", "QRVO",
     "TSM", "ASML", "ARM", "NVMI",
 ]
-PRESETS = {"sox": {"tickers": SOX_UNIVERSE, "index": "^SOX", "label": "SOX"}}
+
+
+def _load_ticker_list(path: Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [ln.split("#")[0].strip() for ln in lines if ln.split("#")[0].strip()]
+
+
+NDX_CONSTITUENTS_PATH = Path(__file__).resolve().parents[1] / "assets" / "ndx-constituents.txt"
+NDX_UNIVERSE = _load_ticker_list(NDX_CONSTITUENTS_PATH) if NDX_CONSTITUENTS_PATH.exists() else []
+
+PRESETS = {
+    "sox": {"tickers": SOX_UNIVERSE, "index": "^SOX", "label": "SOX"},
+    "ndx": {"tickers": NDX_UNIVERSE, "index": "^NDX", "label": "NDX"},
+}
 
 STATE_LABELS = {
-    "P0": "熊市初段（新高枯竭且新低潮已启动）",
-    "P1": "投降进行中（S1 触发，平空/列清单，不接飞刀）",
-    "P2": "生还确认（尖峰后回正，等背离）",
-    "P3": "大底背离成立（战略转多，允许试仓）",
-    "P4": "战术确认（日线双螺旋二次金叉，买入窗口）",
-    "P5": "牛市确认（宽度站上确认线）",
-    "P6": "牛市回调/休整（确认线回落但结构未坏）",
-    "PX": "P6/P0 判定期（新高枯竭但零新低，等两侧触发器裁决）",
-    "NEUTRAL": "中性（无近期极端事件）",
+    "P0": "宽度转熊预警（新高枯竭且新低潮已启动）",
+    "P1": "宽度投降（S1 触发，平空/列清单，不接飞刀）",
+    "P2": "宽度生还确认（尖峰后回正，等背离）",
+    "P3": "宽度底背离成立（战略转多，允许试仓）",
+    "P4": "宽度战术确认（日线双螺旋二次金叉，买入窗口）",
+    "P5": "宽度牛市确认（宽度站上确认线）",
+    "P6": "宽度回调休整（确认线回落但结构未坏）",
+    "PX": "P6/P0 宽度判定期（新高枯竭但零新低，等两侧触发器裁决）",
+    "NEUTRAL": "宽度中性（无近期极端事件）",
 }
 
 
@@ -233,15 +246,17 @@ def classify(breadth: pd.DataFrame, index_close: pd.Series | None) -> dict:
 def load_universe(args: argparse.Namespace) -> tuple[list[str], str | None, str]:
     if args.preset:
         preset = PRESETS[args.preset]
-        return preset["tickers"], preset["index"], args.label or preset["label"]
+        if not preset["tickers"]:
+            raise SystemExit(f"error: preset {args.preset!r} has no constituents configured")
+        label = (args.label or preset["label"]).strip().upper()
+        return preset["tickers"], preset["index"], label
     if not args.tickers_file:
         raise SystemExit("error: provide --preset or --tickers-file")
-    lines = Path(args.tickers_file).read_text(encoding="utf-8").splitlines()
-    tickers = [ln.split("#")[0].strip() for ln in lines]
-    tickers = [t for t in tickers if t]
+    tickers = _load_ticker_list(Path(args.tickers_file))
     if not tickers:
         raise SystemExit(f"error: no tickers found in {args.tickers_file}")
-    return tickers, args.index_symbol, args.label or "CUSTOM"
+    label = (args.label or "CUSTOM").strip().upper()
+    return tickers, args.index_symbol, label
 
 
 def load_prices(args: argparse.Namespace, tickers: list[str],
@@ -317,6 +332,7 @@ def render_markdown(result: dict) -> str:
                 if idx["false_breakouts"] else "无"),
         ]
     lines += ["", "## 人工复核项", "",
+              "- 边界说明：指数价格牛熊判定以 `monitor-index-cycle` 为主；本状态机仅反映成分股内部宽度与顶底拐点信号；",
               "- S3 背离结构与 S4 末跌缩量需对照周线图人工确认；",
               "- 样本 <100 时单周噪音大，一家权重高，勿把单周读数当信号；",
               "- 现成分回溯有幸存者偏差；阈值为按样本数等比换算的操作化取值。"]
