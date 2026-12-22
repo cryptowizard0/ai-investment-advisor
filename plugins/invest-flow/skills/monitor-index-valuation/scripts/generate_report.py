@@ -13,7 +13,7 @@ Core method (matches the skill's methodology):
 Series mode reads the shared index valuation cache
 (``market-data-router/scripts/index_valuation.py``), so the percentile
 definition, window arithmetic and minimum sample size are identical to
-monitor-index-cycle. Each window (default 5 and 10 years) gets its own column.
+monitor-index-cycle. Each window (default 10 years) gets its own column.
 Anchor mode interpolates over supplied quantile anchors for one window.
 """
 
@@ -34,14 +34,16 @@ import index_valuation as iv  # noqa: E402
 
 DEFAULT_MOVES = "0.10,0.05,-0.05,-0.10"
 DEFAULT_METRIC = "TTM P/E"
-DEFAULT_WINDOWS = "5,10"
-DEFAULT_ANCHOR_WINDOW = "5年"
+DEFAULT_WINDOWS = "10"
+DEFAULT_ANCHOR_WINDOW = "10年"
 DEFAULT_ALT_METRIC = "P/B"
 PLACEHOLDER = "待填写"
 NO_ALT_RULER = (
-    "未提供。非强周期指数可省略；半导体、硬科技等强周期指数盈利处于周期顶/底时，"
-    "必须用 `--alt-series-file` 并列第二把尺（P/B、P/S 或 forward P/E）。"
+    "未提供。非强周期指数可省略；重资产周期指数（银行/资源/传统制造）可并列 P/B，"
+    "科技与半导体等轻资产周期指数优先并列 Forward P/E 或 P/S（P/B 受轻资产化与回购影响，"
+    "仅作辅助参考，不得单凭 P/B 历史分位推翻 P/E）。"
 )
+NO_INDEX_CLOSE = "未提供（建议传入 `--index-close` 以便核对 ±5% 重跑阈值与点位对照）"
 
 
 def parse_date(value: str) -> date:
@@ -177,20 +179,25 @@ def build_table(
     metric: str,
     columns: list[Column],
     current_override: float | None = None,
+    index_close: float | None = None,
 ) -> tuple[str, list[float | None]]:
     """Sensitivity table with one percentile + delta column pair per window."""
     current = [current_override if current_override is not None and i == 0
                else column.lookup(base) for i, column in enumerate(columns)]
 
-    header = f"| 情景 | {metric} |" + "".join(
+    has_close = index_close is not None
+    close_header = " 对应点位 |" if has_close else ""
+    close_align = ":----:|" if has_close else ""
+    header = f"| 情景 |{close_header} {metric} |" + "".join(
         f" {column.label}分位 | 较现在 |" for column in columns
     )
-    align = "|:----:|:----:|" + ":----:|:----:|" * len(columns)
+    align = f"|:----:|{close_align}:----:|" + ":----:|:----:|" * len(columns)
     lines = [header, align]
     for move in moves:
         value = base * (1 + move)
         is_now = abs(move) < 1e-9
         label, pe_cell = move_label(move, cutoff), f"{value:.1f}"
+        close_cell = f"{index_close * (1 + move):,.2f}" if has_close else ""
         cells = []
         for column, now_pct in zip(columns, current):
             pct = now_pct if is_now else column.lookup(value)
@@ -205,7 +212,10 @@ def build_table(
                 cells += [pct_cell, delta]
         if is_now:
             label, pe_cell = f"**{label}**", f"**{pe_cell}**"
-        lines.append(f"| {label} | {pe_cell} | " + " | ".join(cells) + " |")
+            if has_close:
+                close_cell = f"**{close_cell}**"
+        prefix = f"| {label} | {close_cell} | {pe_cell} | " if has_close else f"| {label} | {pe_cell} | "
+        lines.append(prefix + " | ".join(cells) + " |")
     return "\n".join(lines), current
 
 
@@ -288,12 +298,15 @@ def create_report(
     series: iv.Series | None = None,
     current_pct: float | None = None,
     alt: AltRuler | None = None,
+    index_close: float | None = None,
 ) -> Path:
     index_name = index_name.strip()
     if not index_name:
         raise ValueError("Index name cannot be empty.")
     if not moves:
         raise ValueError("Need at least one price move.")
+    if index_close is not None and index_close <= 0:
+        raise ValueError("Index close must be positive.")
     if series is not None and anchors is not None:
         raise ValueError("Use either a series or anchors, not both.")
     if series is not None and current_pct is not None:
@@ -317,14 +330,15 @@ def create_report(
     if base is None or base <= 0:
         raise ValueError("Base multiple must be positive.")
 
-    table, current = build_table(base, moves, cutoff, metric, columns, current_pct)
+    table, current = build_table(base, moves, cutoff, metric, columns, current_pct, index_close)
 
     alt_text = NO_ALT_RULER
     if alt is not None:
         alt_cutoff, alt_base = resolve_cutoff(alt.series, report_date)
         alt_columns = series_columns(alt.series, alt_cutoff,
                                      windows or parse_windows(DEFAULT_WINDOWS))
-        alt_table, alt_current = build_table(alt_base, moves, alt_cutoff, alt.metric, alt_columns)
+        alt_table, alt_current = build_table(alt_base, moves, alt_cutoff, alt.metric, alt_columns,
+                                             index_close=index_close)
         alt_text = "\n".join([
             f"- 指标：{alt.metric}；数据源 / 口径：{alt.source}",
             f"- 当前值：{alt_base:.2f}（{alt_cutoff.isoformat()}）；当前分位：{current_text(alt_columns, alt_current)}",
@@ -332,15 +346,18 @@ def create_report(
             alt_table,
         ])
 
+    normalized_code = code.strip().upper()
+    close_text = f"{index_close:,.2f}（{cutoff.isoformat()}）" if index_close is not None else NO_INDEX_CLOSE
     replacements = {
         "{{指数名}}": index_name,
-        "{{代码}}": code.strip() or "—",
+        "{{代码}}": normalized_code or "—",
         "{{数据源}}": source.strip(),
         "{{指标}}": metric.strip(),
         "{{窗口}}": "/".join(column.label for column in columns),
         "{{分析日期}}": report_date.isoformat(),
         "{{分析日期中文}}": report_date.strftime("%Y年%m月%d日"),
         "{{数据截至}}": cutoff.isoformat(),
+        "{{基准收盘}}": close_text,
         "{{基准值}}": f"{base:.1f}",
         "{{当前分位}}": current_text(columns, current),
         "{{分位方法}}": method_text(series, anchors),
@@ -350,7 +367,7 @@ def create_report(
     report_body = render_template(template_path.read_text(encoding="utf-8"), replacements)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    slug = slugify(code or index_name)
+    slug = slugify(normalized_code or index_name)
     filename = f"monitor-index-valuation-{slug}-{report_date.isoformat()}.md"
     output_path = find_unique_path(output_dir / filename)
     output_path.write_text(report_body, encoding="utf-8")
@@ -387,9 +404,11 @@ def main() -> None:
     parser.add_argument("--anchors", default="", help='Percentile anchors "multiple:pct,...", e.g. "36.31:0,83.91:50,263.72:100".')
     parser.add_argument("--window", default=DEFAULT_ANCHOR_WINDOW, help=f"Anchor mode window label. Default: {DEFAULT_ANCHOR_WINDOW}.")
     parser.add_argument("--current-percentile", default=None, type=float, help="Anchor mode only: vendor-reported current percentile.")
-    parser.add_argument("--alt-series-file", default="", help="Second ruler for cyclical indices, e.g. .../SOX-pb.csv.")
+    parser.add_argument("--alt-series-file", default="", help="Second ruler for cyclical indices (P/B for heavy-asset; Forward P/E or P/S preferred for tech/semis).")
     parser.add_argument("--alt-series-column", default=None)
     parser.add_argument("--alt-metric", default=DEFAULT_ALT_METRIC, help=f"Second ruler label. Default: {DEFAULT_ALT_METRIC}.")
+    parser.add_argument("--index-close", type=float, default=None,
+                        help="Optional benchmark index close at the valuation cutoff; records baseline close and adds an index-level column.")
     parser.add_argument("--date", type=parse_date, default=date.today(), help="Analysis date YYYY-MM-DD. Defaults to today.")
     parser.add_argument("--output-dir", default="./output/monitor", help="Output directory for the report.")
     parser.add_argument("--template", default="", help="Optional custom template path.")
@@ -428,6 +447,7 @@ def main() -> None:
             series=series,
             current_pct=args.current_percentile,
             alt=alt,
+            index_close=args.index_close,
         )
     except (ValueError, FileNotFoundError) as exc:
         raise SystemExit(f"error: {exc}") from exc

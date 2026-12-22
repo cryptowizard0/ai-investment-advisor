@@ -109,7 +109,7 @@
 - 若最近可得 P/E 日期与极值日只隔很短且期间没有新的盈利披露，可用：
   `极值日估算 P/E = 最近观测 P/E × 极值日指数收盘 / 最近观测日指数收盘`。
 - 所有估算值加 `≈`，同时披露日期、公式和“TTM 盈利不变”假设。
-- **数据源与分位定义共用**：P/E 序列取 `output/cache/market-data/index-valuation/{CODE}-pe.csv`（由 `market-data-router/scripts/index_valuation.py` 维护）；分位用同一模块的 `windowed_percentile`（窗口内严格低于该值的占比、按日历年回溯、少于 20 个观测不给分位）。估值格取低点**之前**的观测（不含低点当日，只用当时已知的数据）；"估值："条取最新观测**当日在内**的窗口，与 `monitor-index-valuation` 的 10 年分位列相同。
+- **数据源与分位定义共用**：P/E 序列取 `output/cache/market-data/index-valuation/{CODE}-pe.csv`（由 `market-data-router/scripts/index_valuation.py` 维护）；分位与窗口标签统一调用同一模块的 `windowed_percentile` / `window_label`（窗口内严格低于该值的占比、按日历年回溯、少于 20 个观测不给分位、不足 N 年自动标 `YYYY 年以来`）。估值格取低点**之前**的观测（不含低点当日，只用当时已知的数据）；"估值："条取最新观测**当日在内**的 10 年窗口，与 `monitor-index-valuation` 的默认 10 年分位完全一致。
 - 纳指统一用 NDX（纳斯达克 100）；COMP 没有可用的指数级估值序列。
 
 ### 4.1 估值 / 盈利拆分
@@ -153,7 +153,7 @@
 1. 获取价格时至少覆盖到**上一轮熊市的起点**：作废规则要拿本轮牛市和前一轮熊市的起点做比较。最稳妥的做法是用全历史加 `--seed-kind auto` 重跑。
 2. 用 `seed-kind` 固定起始方向；从熊市起点开始的序列用 `bear`。
 3. 更新当前行；若发生反向确认，关闭旧行并在对向表新增当前行。
-4. 原地更新稳定文件名，不另建日期副本。
+4. 按统一命名 `monitor-index-cycle-{bull|bear}-{CODE}-{YYYY-MM-DD}.md` 与 `monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html` 写入 `output/monitor/`（同日重复则追加 `(1)`）。
 
 ### 新建指数
 
@@ -182,4 +182,4 @@
 - [ ] P/E 同源；估算值有 `≈` 和公式。
 - [ ] 当前周期未计入历史均值。
 - [ ] 原因有来源并区分事实与推断。
-- [ ] 文件写入 `output/monitor/` 且稳定命名。
+- [ ] 文件写入 `output/monitor/`，命名符合 `monitor-index-cycle-{bull|bear}-{CODE}-{YYYY-MM-DD}.md` 与 `monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`。

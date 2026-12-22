@@ -217,6 +217,41 @@ class CreateReportTests(unittest.TestCase):
         self.assertEqual(loaded.values, [20.0])  # truncated to the analysis date
         self.assertIn("StockCheck（供应商指数级；周度，截至 2026-01-09）", source)
 
+    def test_series_mode_defaults_to_ten_year_uppercase_code_and_index_close(self) -> None:
+        generator = load_generator_module()
+        iv = generator.iv
+        start = date(2014, 1, 3)
+        values = [10.0 + i * 0.05 for i in range(12 * 52)] + [20.0]
+        series = iv.Series([start + timedelta(weeks=i) for i in range(len(values))], values)
+        real_template = Path(__file__).resolve().parents[2] / "references" / "report-template.md"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = generator.create_report(
+                index_name="费城半导体",
+                code="sox",
+                source="StockCheck（供应商指数级）",
+                metric="TTM P/E",
+                base=None,
+                moves=generator.parse_moves("0.10,-0.10"),
+                report_date=series.dates[-1] + timedelta(days=3),
+                output_dir=Path(tmpdir),
+                template_path=real_template,
+                series=series,
+                index_close=10000.0,
+            )
+            text = path.read_text(encoding="utf-8")
+
+        cutoff = series.dates[-1]
+        ten = iv.windowed_percentile(20.0, series, cutoff, 10).percentile
+        self.assertEqual(path.name, f"monitor-index-valuation-SOX-{(cutoff + timedelta(days=3)).isoformat()}.md")
+        self.assertIn(f"- 分析日期：{(cutoff + timedelta(days=3)).isoformat()}；估值数据截至：{cutoff.isoformat()}", text)
+        self.assertIn(f"- 基准指数收盘：10,000.00（{cutoff.isoformat()}）", text)
+        self.assertIn(f"当前分位：10 年 {ten:.1f}%", text)
+        self.assertIn("| 情景 | 对应点位 | TTM P/E | 10 年分位 | 较现在 |", text)
+        self.assertIn("| 指数 +10% | 11,000.00 | 22.0 |", text)
+        self.assertIn("| **10,000.00** | **20.0** |", text)
+        self.assertIn("| 指数 −10% | 9,000.00 | 18.0 |", text)
+
     def test_validates_inputs(self) -> None:
         generator = load_generator_module()
 

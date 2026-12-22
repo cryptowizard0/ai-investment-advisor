@@ -1,0 +1,88 @@
+---
+name: monitor-market-regime
+description: "Read-only index market-regime synthesis (只适用于指数，不用于个股、ETF 和自定义小篮子) combining monitor-index-cycle (primary bull/bear state), monitor-nhnl-bottom (auxiliary turning-point breadth prompts), and monitor-index-valuation (shared 10-year valuation cache, display only). Use for 大盘体检, 指数牛熊×宽度×估值汇总, 检查 SOX/NDX/SPX/科创50 当前周期阶段与宽度是否冲突, or generating multi-index regime comparison reports."
+---
+
+# Market Regime Index Synthesis（大盘体检）
+
+**本 skill 只适用于指数**，不适用于个股、ETF 和自定义小篮子。适用性由 `assets/index-registry.json` 决定；未登记代码、ETF、个股与名义成分 < 20 只的篮子一律报错退出并给出替代建议。
+
+在 `monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-index-valuation` 三个独立子 skill 之上做**只读汇总**，不合并它们的数据源与口径，也不重算任何子指标。回答四个问题：现在处于牛熊周期哪个阶段、宽度有没有提示拐点、两者冲突时看哪条线裁决、按规矩该做什么。
+
+核心原则（详见 `references/regime-rules.md`）：
+
+1. **cycle 定牛熊**：标题中的「牛市 / 反弹（牛市待确认）/ 熊市」只来自 `monitor-index-cycle`。
+2. **nhnl 只提示拐点**：以附加提示形式出现，不独立宣称牛熊。
+3. **冲突只让人停手，不让人反手**：最多触发「暂停加仓 / 不追涨 / 停止追空」。
+4. **估值只展示**：给出 10 年分位与盈利周期失真提示，不影响结论或动作。
+5. **不打分**：不输出 0–100 置信度或高/中/低档位。
+6. **不改作废概率**：待确认反弹的结局概率直接引用 cycle 牛市报告。
+7. **不重算指标**：复用子 skill 函数、解析器与固定缓存。
+
+输出目录：`./output/monitor/`，文件名：`monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（已存在时追加 `(1)`、`(2)`，不覆盖）。
+
+## Workflow
+
+### 第 0 步：校验适用范围
+
+- 使用 `assets/index-registry.json` 校验目标代码（别名大小写不敏感，统一映射到标准代码 `{CODE}`，如 `STAR50` → `000688`、`纳指` → `NDX`）。
+- 宽基完整适用；板块/行业适用并在顶部标注代表范围（如「只代表半导体行业，不代表大盘」）；名义成分 20–99 只另加「宽度样本小，单只股票影响大」提示（与类型无关）。
+- ETF 提示改用对应指数；个股提示改用 `research-*` 或 `chain-alpha-position-plan`；未登记或名义成分 < 20 只直接报错退出。
+
+### 第 1 步：读取固定缓存与子报告
+
+| 数据 | 固定位置 | 来源 |
+|---|---|---|
+| 指数收盘 | `output/cache/market-data/index-cycle/{CODE}-close.csv` | `monitor-index-cycle` 第 2 步 |
+| 周期 JSON | `output/cache/market-data/index-cycle/{CODE}-cycles.json` | `calculate_cycles.py --format json` |
+| 每日宽度 | `output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv` | `build_nhnl.py --cache-dir output/cache/market-data/nhnl` |
+| 估值序列 | `output/cache/market-data/index-valuation/{VAL_CODE}-pe.csv` | `market-data-router/scripts/index_valuation.py` 共用缓存 |
+
+- 宽度状态通过 `monitor-nhnl-bottom/scripts/render_nhnl_html.py` 的 `parse_report()` 读取同周 `monitor-nhnl-bottom-{CODE}-*.md`，同时保留脚本状态与人工复核状态。
+- 检查新鲜度：cycle 需等于最新完整交易日；nhnl 需与 cycle 在同一 ISO 周（否则标「过期」且不判冲突）；估值距 cycle 截止日超过 14 天标「过期」但仍展示。
+- 缺宽度数据的登记指数允许继续运行，宽度栏写「无数据」，不判冲突。
+
+### 第 2 步：运行汇总脚本
+
+先阅读 `references/regime-rules.md`，再运行：
+
+```bash
+python plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py \
+  --code SOX \
+  --format markdown \
+  --write
+```
+
+- 多指数对照：追加 `--compare NDX`（可重复）。
+- 指定截止日或报告文件：`--as-of YYYY-MM-DD`、`--latest-trading-day YYYY-MM-DD`、`--cycles-json`、`--close-file`、`--cycle-bull-report`、`--nhnl-csv`、`--nhnl-report`、`--prev-nhnl-report`、`--valuation-file`。
+- 明确指定周状态：`--week-in-progress` 或 `--week-complete`（默认按日期自动判断）。
+- 输出结构化 JSON：`--format json`。
+
+### 第 3 步：核对与成稿
+
+- 模板见 `assets/report-template.md`，确保完整包含：0. 适用范围标注、1. 一分钟白话速读（3–5 条）、2. 阶段卡、3. 三维读数卡、4. 冲突解读（有提示 / 待观察 / 过滤说明时）、5. 关键价位梯子（含 `转牛观察日` 与梯子下方的 NH-NL 非点位触发条件）、6. 下次复查条件、7. 可选多指数对照、8. 免责声明。
+- 在 agent 会话中直接交付脚本生成的中文报告路径与核心摘要；如需补充人工复核背景，仅引用子报告既有事实，不修改周期状态、提示类别、动作或作废概率。
+
+### 第 4 步：验收检查
+
+- [ ] 标题中的牛熊状态与 `monitor-index-cycle` JSON 完全一致。
+- [ ] 报告不含任何置信度打分（0–100 或高/中/低档位）。
+- [ ] 每条提示均写明动作与裁决线；牛市无提示时写明「没有预警不等于安全」。
+- [ ] 待确认反弹的结局概率直接引用 cycle 报告，未被宽度修正。
+- [ ] nhnl 与 cycle 不在同一周时标「过期」且未判冲突；脚本与复核状态不一致时两者都列出并按复核判断。
+- [ ] 估值仅展示 10 年分位与失真提示（盈利周期股固定提醒），未影响结论或动作。
+- [ ] 报告已写入 `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（未覆盖旧文件）。
+
+## Output Requirements
+
+- 中文输出；保留 P/E、TTM、NH-NL、ISO、ETF 等常用英文术语。
+- 严格遵守 `assets/report-template.md` 必选章节。
+- 结尾免责声明：`本报告为公开数据的客观汇总与规则提示，不构成投资建议。`
+
+## Resources
+
+- `assets/index-registry.json`：指数登记表、别名、代表范围、成分数、ETF 跳转与已知个股清单。
+- `assets/report-template.md`：第一期 Markdown 报告模板。
+- `references/regime-rules.md`：七条原则、27 种冲突矩阵、6 条细则、价位梯子与历史回放依据/局限。
+- `scripts/build_regime.py`：只读汇总脚本（适用范围校验、日期对齐、冲突规则、价位梯子、Markdown/JSON 输出）。
+- `scripts/replay_regime.py`：历史回放脚本（复用 `calculate_cycles.detect()` 与 `build_nhnl.classify()` 复现统计）。

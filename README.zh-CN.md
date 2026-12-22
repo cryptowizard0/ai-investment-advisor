@@ -105,8 +105,10 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 |---|---|---|---|
 | `monitor-us-market` | 每个完整美股交易日收盘后 | 重大盘后事件 | 生成中文美股收盘复盘和次日计划，结论先行、有长度预算、板块/主题动态排序 + 新动态雷达。 |
 | `monitor-ai-infrastructure` | 每周 | hyperscaler capex、架构、订单或产能发生重大变化 | 扫描 AI 基建板块，达标队列交给 `chain-alpha-industry-analysis` 或 `chain-alpha`。 |
-| `monitor-index-cycle` | 每个交易日做轻量检查 | 状态变化或定期复核时生成完整报告 | 使用收盘价反转阈值维护指数牛熊状态和稳定周期报告。 |
-| `monitor-index-valuation` | 每月 | 指数涨跌至少 ±5%、成分调整或盈利口径重大变化 | 生成指数估值价格敏感性表，并执行单口径一致性和周期盈利失真检查。 |
+| `monitor-index-cycle` | 每个交易日做轻量检查 | 状态变化或定期复核时生成完整报告 | 价格层牛熊周期主判断：用收盘价 ±20% 反转与 180 天失败反弹作废规则维护指数牛熊周期表，按 `{CODE}-{YYYY-MM-DD}` 输出牛熊报告与合体 HTML 速览页。 |
+| `monitor-index-valuation` | 每月 | 指数涨跌至少 ±5%、成分调整或盈利口径重大变化 | 生成指数估值价格敏感性表（默认 10 年分位，与 `monitor-index-cycle` 统一），支持基准点位对照、单口径一致性与按资产属性选用第二把尺。 |
+| `monitor-nhnl-bottom` | 每周轻量检查 | 急跌、放量恐慌或判断顶底拐点时 | 252 日 NH-NL 宽度状态机（辅助 `monitor-index-cycle` 观察顶部掉队预警与底部拐点），内置 SOX/NDX 预设，每次同步输出 HTML 速览页。 |
+| `monitor-market-regime` | 周期或周宽度更新后 | 状态变化、冲突复核或多指数对照 | 仅适用于指数的只读大盘体检汇总：串联 `monitor-index-cycle`（定牛熊）、`monitor-nhnl-bottom`（提示拐点）与 10 年估值缓存（仅展示），内置指数登记表、27 种冲突规则、关键价位梯子与历史回放脚本。 |
 | `monitor-gold` | 每周 | FOMC、CPI、实际利率、地缘政治或异常价格事件 | 分析黄金趋势、泡沫风险和宏观驱动。 |
 | `monitor-chain-alpha-delivery` | 每次季度财报后 | 重大订单、产能、客户、指引或竞争结构变化 | 跟踪营收/利润兑现，回灌 Chain Alpha 档位，并可重新触发 `chain-alpha-position-plan`。 |
 
@@ -127,6 +129,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 使用 invest-flow:chain-alpha 分析具身智能（人形机器人）产业链
 使用 invest-flow:research-reflexivity 快扫 NVIDIA 当前叙事阶段
 使用 invest-flow:monitor-index-cycle 更新 SOX 牛熊周期表
+使用 invest-flow:monitor-market-regime 给 SOX 和 NDX 做大盘体检
 使用 invest-flow:chain-alpha-position-plan 判断 NVDA 的估值分位与潜在风险
 使用 invest-flow:research-earnings 解读 NVIDIA 最新财报
 ```
@@ -149,7 +152,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 
 同一个系列目录下用 skill 前缀区分文件名，例如：`chain-alpha-industry-analysis-...`、`research-fundamentals-...`、`monitor-us-market-...` 等；若同名文件重复，仍使用 `(1)`、`(2)` 后缀分流。
 
-报告生成类技能通常不覆盖已有文件，而是在需要时追加 `(1)`、`(2)` 等后缀。指数牛熊周期文档是例外：它使用稳定文件名原地更新，确保每个指数始终只有一份最新牛市表和一份最新熊市表。
+报告生成类技能默认不覆盖已有文件，在同名文件已存在时追加 `(1)`、`(2)` 等后缀；四个大盘监控技能（`monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-index-valuation`、`monitor-market-regime`）统一采用 `{CODE}-{YYYY-MM-DD}` 命名。
 
 ## 维护说明
 

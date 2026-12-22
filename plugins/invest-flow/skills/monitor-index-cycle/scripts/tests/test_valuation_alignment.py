@@ -56,6 +56,42 @@ class AlignmentTests(unittest.TestCase):
             iv.windowed_percentile(values[-1], series, dates[-1], 10).percentile,
         )
 
+    def test_truncated_window_label_matches_across_valuation_cycle_and_decompose(self) -> None:
+        valuation = load_valuation_module()
+        iv = valuation.iv
+        import calculate_cycles as cc
+        import pe_decompose as pdc
+
+        # 6-year weekly series requested with a 10-year window: all three must
+        # label it "2020 年以来", never "10 年".
+        start = date(2020, 1, 3)
+        values = [20.0 + (i % 10) for i in range(6 * 52)] + [24.0]
+        dates = [start + timedelta(weeks=i) for i in range(len(values))]
+        series = iv.Series(dates, values)
+
+        columns = valuation.series_columns(series, dates[-1], [10.0])
+        self.assertEqual(columns[0].label, "2020 年以来")
+
+        head, detail = pe_takeaway(list(zip(dates, values)), dates[-1].isoformat(), None,
+                                   percentile_years=10)
+        self.assertIn("2020 年以来中位数", head)
+        self.assertNotIn("10 年中位数", head)
+        self.assertNotIn("全样本自", detail)
+
+        # Also verify pe_decompose uses the same truncated label on a pending rally.
+        prices = [
+            cc.PricePoint(dates[-20], 100.0),
+            cc.PricePoint(dates[-10], 70.0),
+            cc.PricePoint(dates[-1], 88.0),
+        ]
+        result = cc.detect(prices, seed_kind="bear")
+        cell = pdc.valuation_cell(result, pdc.PeSeries(dates, values), prices,
+                                  max_gap_days=10, percentile_years=10)
+        self.assertEqual(cell["percentile_window_label"], "2020 年以来")
+        md = pdc.render_markdown([], cell)
+        self.assertIn("2020 年以来分位", md)
+        self.assertNotIn("10 年分位", md)
+
 
 if __name__ == "__main__":
     unittest.main()

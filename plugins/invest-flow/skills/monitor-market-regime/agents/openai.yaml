@@ -1,0 +1,4 @@
+interface:
+  display_name: "Market Regime Index Synthesis"
+  short_description: "Read-only index health check across cycle, NH-NL breadth, and 10y valuation"
+  default_prompt: "Use $monitor-market-regime to run a market regime check for SOX and NDX."

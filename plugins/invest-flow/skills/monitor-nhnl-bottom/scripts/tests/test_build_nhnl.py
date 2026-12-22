@@ -130,7 +130,9 @@ class ClassifyTests(unittest.TestCase):
     def test_prior_bull_confirmation_with_intact_breadth_is_p6(self) -> None:
         targets = [0.1] * 8 + [0.5] + [0.1] * 12
         frame = breadth_frame(targets, [2] * 21, [1] * 21)
-        self.assertEqual(bn.classify(frame, None)["state"], "P6")
+        verdict = bn.classify(frame, None)
+        self.assertEqual(verdict["state"], "P6")
+        self.assertIn("宽度牛市确认", verdict["reasons"][0])
 
     def test_non_extreme_breadth_is_neutral(self) -> None:
         frame = breadth_frame([0.1] * 12, [2] * 12, [1] * 12)
@@ -156,14 +158,25 @@ class CliTests(unittest.TestCase):
                 "--tickers-file", str(tmp_path / "tickers.txt"),
                 "--prices-file", str(tmp_path / "prices.csv"),
                 "--index-file", str(tmp_path / "index.csv"),
-                "--label", "TEST", "--format", "json",
+                "--label", "test", "--format", "json",
                 "--cache-dir", str(tmp_path / "cache"),
             ])
             result = json.loads(output)
+            self.assertEqual(result["label"], "TEST")
             self.assertEqual(result["n_universe"], 3)
             self.assertIn(result["state"], bn.STATE_LABELS)
+            self.assertIn("宽度", result["state_label"])
             self.assertEqual(len(result["recent_weeks"]), 8)
             self.assertTrue((tmp_path / "cache" / "nhnl_daily_TEST.csv").exists())
+
+    def test_ndx_preset_loaded_with_constituents(self) -> None:
+        preset = bn.PRESETS["ndx"]
+        self.assertEqual(preset["index"], "^NDX")
+        self.assertEqual(preset["label"], "NDX")
+        self.assertGreaterEqual(len(preset["tickers"]), 100)
+        self.assertIn("NVDA", preset["tickers"])
+        self.assertIn("AAPL", preset["tickers"])
+        self.assertEqual(len(preset["tickers"]), len(set(preset["tickers"])))
 
 
 if __name__ == "__main__":

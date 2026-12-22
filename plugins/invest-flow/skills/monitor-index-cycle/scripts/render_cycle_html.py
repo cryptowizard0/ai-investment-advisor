@@ -5,11 +5,10 @@ cycle reports.
 Reads the finished bull and bear Markdown reports (the table between the
 cycle-table markers, the bold 结论 line, the optional 一分钟白话速读 section,
 the 当前位置 line and the bear report's 作废的反弹 appendix) and writes one
-self-contained page, monitor-index-cycle-{CODE}.html, next to them: status,
+self-contained page, monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html, next to them: status,
 position gauge, a full-history bull/bear chart, a one-minute summary (the
 report's takeaways plus computed 天数 vs median and PE TTM vs median lines),
-per-cycle charts for bull then bear, and links back to both Markdown files. Reports keep stable names, so
-the page is overwritten in place.
+per-cycle charts for bull then bear, and links back to both Markdown files.
 """
 from __future__ import annotations
 
@@ -185,7 +184,7 @@ def parse_report(text: str, kind: str | None = None,
 
     meta = {}
     for key, pattern in (("analysis_date", r"分析日期[：:]\s*(\d{4}-\d{2}-\d{2})"),
-                         ("data_date", r"数据截至\s*(\d{4}-\d{2}-\d{2})")):
+                         ("data_date", r"数据截至[：:]?\s*(\d{4}-\d{2}-\d{2})")):
         found = re.search(pattern, text)
         meta[key] = found.group(1) if found else ""
 
@@ -905,15 +904,18 @@ def pe_takeaway(pe: list | None, as_of: str, source: str | None,
     q1, med, q3 = statistics.quantiles(values, n=4)
     rank = ranked.percentile
     start = points[0][0]
-    trimmed = percentile_years > 0 and len(points) < len(all_points)
-    window_label = f"{percentile_years} 年" if trimmed else f"{start.year} 年以来"
+    window_label = (
+        iv.window_label(percentile_years, ranked)
+        if percentile_years > 0 else f"{start.year} 年以来"
+    )
+    show_full = percentile_years > 0 and not ranked.truncated and len(points) < len(all_points)
     if abs(latest / med - 1) <= 0.02:
         where = f"接近 {window_label}中位数 {med:.1f} 倍"
     else:
         where = f'{"低于" if latest < med else "高于"} {window_label}中位数 {med:.1f} 倍'
     head = f"估值：PE TTM {latest:.1f} 倍，{where}（处于 {rank:.0f}% 分位）。"
     full_note = ""
-    if trimmed:
+    if show_full:
         all_values = [v for _, v in all_points]
         full_med = statistics.median(all_values)
         full_rank = iv.percentile_rank(latest, all_values)
@@ -1183,7 +1185,7 @@ def sibling_report(path: Path, kind: str) -> Path:
 
 
 def combined_path(path: Path, kind: str) -> Path:
-    """monitor-index-cycle-bull-SOX.md -> monitor-index-cycle-SOX.html"""
+    """monitor-index-cycle-bull-SOX-2026-12-22.md -> monitor-index-cycle-SOX-2026-12-22.html"""
     name = (path.name.replace(f"-{kind}-", "-", 1) if f"-{kind}-" in path.name
             else path.name.replace(f"{kind}-", "", 1))
     return path.with_name(name).with_suffix(".html")
@@ -1198,7 +1200,7 @@ def run(argv: list[str]) -> Path:
         description="Render one HTML page per index from its bull and bear cycle reports: status, "
                     "position gauge, full-history bull/bear chart, per-cycle charts and Markdown links.")
     parser.add_argument("--report", required=True,
-                        help="either monitor-index-cycle-{bull|bear}-{CODE}.md; the sibling table is found automatically")
+                        help="either monitor-index-cycle-{bull|bear}-{CODE}-{YYYY-MM-DD}.md; the sibling table is found automatically")
     parser.add_argument("--cycles-json",
                         help="optional JSON output from calculate_cycles.py --format json; supplies structured "
                              "position/pending/confirm lines, voided rallies, exact turning closes and params "
@@ -1218,7 +1220,7 @@ def run(argv: list[str]) -> Path:
                         help="close-to-close reversal threshold used in the reports (default: cycles JSON params or 0.20)")
     parser.add_argument("--guard-days", type=int, default=None,
                         help="failed-rally guard days used in the reports (default: cycles JSON params or 180; 0 = disabled)")
-    parser.add_argument("--output", help="HTML path (default: monitor-index-cycle-{CODE}.html next to the reports)")
+    parser.add_argument("--output", help="HTML path (default: monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html next to the reports)")
     args = parser.parse_args(argv)
 
     cycles_data = None

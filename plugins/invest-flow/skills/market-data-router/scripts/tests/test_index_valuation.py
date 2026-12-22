@@ -63,6 +63,27 @@ class PercentileTests(unittest.TestCase):
         self.assertEqual(iv.window_label(5), "5 年")
         self.assertEqual(iv.window_label(0), "全样本")
 
+    def test_percentile_value_aligns_with_percentile_rank(self) -> None:
+        sample = [10.0, 20.0, 30.0, 40.0]
+        self.assertEqual(iv.percentile_value(sample, 0.0), 10.0)
+        self.assertEqual(iv.percentile_value(sample, 25.0), 20.0)
+        self.assertEqual(iv.percentile_value(sample, 50.0), 30.0)
+        self.assertEqual(iv.percentile_value(sample, 75.0), 40.0)
+        self.assertEqual(iv.percentile_value(sample, 100.0), 40.0)
+        for pct in (25.0, 50.0, 75.0):
+            self.assertEqual(iv.percentile_rank(iv.percentile_value(sample, pct), sample), pct)
+        with self.assertRaises(ValueError):
+            iv.percentile_value([], 50.0)
+        with self.assertRaises(ValueError):
+            iv.percentile_value(sample, 101.0)
+
+    def test_windowed_quantiles_respects_min_observations(self) -> None:
+        short = weekly(date(2026, 1, 2), [float(v) for v in range(1, 20)])
+        self.assertIsNone(iv.windowed_quantiles(short, short.dates[-1], 10))
+        ok = weekly(date(2026, 1, 2), [float(v) for v in range(1, 21)])
+        qs = iv.windowed_quantiles(ok, ok.dates[-1], 10)
+        self.assertEqual(qs, {25.0: 6.0, 50.0: 11.0, 75.0: 16.0})
+
 
 class LoadSeriesTests(unittest.TestCase):
     def test_picks_column_skips_blanks_and_truncates(self) -> None:

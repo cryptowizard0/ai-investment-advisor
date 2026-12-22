@@ -167,8 +167,18 @@ class RenderTests(unittest.TestCase):
 
     def test_combined_path_drops_kind(self) -> None:
         for kind in ("bull", "bear"):
-            path = Path(f"out/monitor-index-cycle-{kind}-SOX.md")
-            self.assertEqual(rh.combined_path(path, kind), Path("out/monitor-index-cycle-SOX.html"))
+            path = Path(f"out/monitor-index-cycle-{kind}-SOX-2026-12-22.md")
+            self.assertEqual(rh.combined_path(path, kind), Path("out/monitor-index-cycle-SOX-2026-12-22.html"))
+            legacy = Path(f"out/monitor-index-cycle-{kind}-SOX.md")
+            self.assertEqual(rh.combined_path(legacy, kind), Path("out/monitor-index-cycle-SOX.html"))
+
+    def test_unified_colon_data_date_header_parsed(self) -> None:
+        unified = BULL.replace(
+            "分析日期：2026-07-30；市场数据截至 2026-07-29 收盘（美东时间）。",
+            "分析日期：2026-07-30；行情数据截至：2026-07-29。",
+        )
+        report = rh.parse_report(unified)
+        self.assertEqual((report["analysis_date"], report["data_date"]), ("2026-07-30", "2026-07-29"))
 
     def test_one_page_for_both_reports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
