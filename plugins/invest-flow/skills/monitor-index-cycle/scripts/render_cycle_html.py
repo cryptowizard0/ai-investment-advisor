@@ -6,8 +6,10 @@ Reads the finished bull and bear Markdown reports (the table between the
 cycle-table markers, the bold 结论 line, the optional 一分钟白话速读 section,
 the 当前位置 line and the bear report's 作废的反弹 appendix) and writes one
 self-contained page, monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html, next to them: status,
-position gauge, a full-history bull/bear chart, a one-minute summary (the
-report's takeaways plus computed 天数 vs median and PE TTM vs median lines),
+position gauge, a full-history bull/bear chart, an optional rolling P/E
+percentile chart (with --pe-file; finished peaks/troughs marked), a one-minute
+summary (the report's takeaways plus computed 天数 vs median and PE TTM vs
+median lines),
 per-cycle charts for bull then bear, and links back to both Markdown files.
 """
 from __future__ import annotations
@@ -926,6 +928,194 @@ def pe_takeaway(pe: list | None, as_of: str, source: str | None,
     return head, detail
 
 
+# ---------------------------------------------------------------- P/E percentile chart
+
+TURN_MAX_GAP_DAYS = 10   # same as pe_decompose.DEFAULT_MAX_GAP_DAYS
+
+
+def _pe_decompose():
+    """Import the sibling pe_decompose module (turning-point P/E estimate)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import pe_decompose
+    return pe_decompose
+
+
+def pe_percentile_points(pe: list | None, as_of: str | None,
+                         percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> list[dict]:
+    """Rolling percentile of every P/E observation up to ``as_of``: each reading is
+    ranked within the trailing ``percentile_years`` window ending on its own date
+    (shared ``index_valuation.windowed_percentile``, observation included), so the
+    last point equals the 估值 takeaway. Points without 20 observations are dropped;
+    ``trunc`` flags windows shorter than requested (the sample starts later)."""
+    iv = _shared_valuation()
+    cutoff = _day(as_of) if as_of else None
+    points = sorted((d, v) for d, v in (pe or []) if cutoff is None or d <= cutoff)
+    if not points:
+        return []
+    series = iv.Series([d for d, _ in points], [v for _, v in points])
+    out = []
+    for day, value in points:
+        ranked = iv.windowed_percentile(value, series, day, percentile_years)
+        if ranked is not None:
+            out.append({"date": day, "pe": value, "pct": ranked.percentile,
+                        "trunc": ranked.truncated, "window_start": ranked.window_start})
+    return out
+
+
+def pe_turning_points(segments: list[dict], pe: list | None, prices: list | None,
+                      percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> list[dict]:
+    """P/E percentile at each finished turning point (bull end = peak, bear end =
+    trough), computed exactly like pe_decompose's valuation cell: the turning-point
+    P/E (rescaled by price from the latest earlier observation, ``est``) ranked
+    among observations strictly before that day. The running cycle's provisional
+    extreme is skipped."""
+    if not pe:
+        return []
+    pdm = _pe_decompose()
+    ordered = sorted(pe)
+    series = pdm.PeSeries([d for d, _ in ordered], [v for _, v in ordered])
+    closes = pdm.Closes.of(prices) if prices else None
+    exact = {p.date: p.close for p in prices} if prices else {}
+    out = []
+    for c in segments:
+        if c["current"]:
+            continue
+        day = _day(c["end"])
+        close = exact.get(day) or c.get("end_close")
+        turn = (pdm.pe_at_turn(day, close, series, closes, TURN_MAX_GAP_DAYS)
+                if closes is not None and close else None)
+        if turn is None:
+            observed = series.at(day, TURN_MAX_GAP_DAYS)
+            if observed is None:
+                continue
+            turn = (observed[1], None, observed[0] != day)
+        value, _, estimated = turn
+        ranked = series.percentile_ranked(value, day, percentile_years)
+        if ranked is None:
+            continue
+        out.append({"date": day, "kind": "peak" if c["kind"] == "bull" else "trough",
+                    "seq": c["seq"], "pe": value, "est": estimated, "pct": ranked.percentile,
+                    "trunc": ranked.truncated, "window_start": ranked.window_start})
+    return out
+
+
+def pe_percentile_chart(points: list[dict], turns: list[dict], segments: list[dict],
+                        position: dict | None, pending: bool, source: str | None,
+                        percentile_years: int = DEFAULT_PERCENTILE_YEARS) -> tuple[str, dict]:
+    """Rolling P/E percentile line (0-100%) over the bull/bear bands, with the
+    finished peaks/troughs marked. Returns the figure and the hover payload."""
+    if len(points) < 2:
+        return "", {}
+    iv = _shared_valuation()
+    w, h, left, right, top, bottom = 960, 210, 58, 16, 14, 28
+    first = points[0]["date"]
+    last = max(points[-1]["date"], _day(position["date"]) if position else points[-1]["date"])
+    x0, x1 = first.toordinal(), last.toordinal()
+
+    def x(d: date) -> float:
+        return left + (d.toordinal() - x0) / max(x1 - x0, 1) * (w - left - right)
+
+    def y(p: float) -> float:
+        return top + (100 - p) / 100 * (h - top - bottom)
+
+    bands = []
+    for c in segments:
+        s, e = max(_day(c["start"]), first), min(_day(c["end"]), last)
+        if e <= s:
+            continue
+        cls = c["kind"] + (" pending" if c["current"] and pending and c["kind"] == "bull" else "")
+        bands.append(f'<rect class="band {cls}" x="{x(s):.1f}" y="{top}" width="{max(x(e) - x(s), 0.8):.1f}" '
+                     f'height="{h - top - bottom}"/>')
+    grid = "".join(
+        f'<line class="grid{"" if t == 50 else " faint"}" x1="{left}" x2="{w - right}" y1="{y(t):.1f}" y2="{y(t):.1f}"/>'
+        f'<text class="tick" x="{left - 6}" y="{y(t) + 4:.1f}" text-anchor="end">{t}%</text>'
+        for t in (0, 25, 50, 75, 100))
+    years = x1 // 365 - x0 // 365
+    step = next(s for s in (1, 2, 5, 10, 20) if years / s <= 12)
+    year_ticks = "".join(
+        f'<text class="tick" x="{x(date(yr, 1, 1)):.1f}" y="{h - 8}" text-anchor="middle">{yr}</text>'
+        for yr in range(first.year + 1, last.year + 1) if yr % step == 0)
+
+    # Split the line where the window switches between short-sample and full.
+    runs, run = [], [points[0]]
+    for prev, cur in zip(points, points[1:]):
+        if cur["trunc"] != prev["trunc"]:
+            runs.append(run)
+            run = [prev]
+        run.append(cur)
+    runs.append(run)
+    lines = "".join(
+        f'<polyline class="pct-line{" trunc" if r[-1]["trunc"] else ""}" '
+        f'points="{" ".join(f"{x(p["date"]):.1f},{y(p["pct"]):.1f}" for p in r)}"/>' for r in runs)
+
+    latest = points[-1]
+    lx, lyv = x(latest["date"]), y(latest["pct"])
+    latest_below = False   # flipped when a turning label sits right next to the latest point
+    marks, hits, turn_data = [], [], []
+    for t in turns:
+        if not first <= t["date"] <= last:
+            continue
+        cx, cy = x(t["date"]), y(t["pct"])
+        anchor, lx_t = "middle", cx
+        ly = cy + 15 if t["kind"] == "trough" else cy - 8
+        if abs(cx - lx) < 60:
+            # Share the right edge with the latest label: one goes above, the other below.
+            anchor, lx_t = "end", cx - 8
+            ly = cy - 8 if cy <= lyv else cy + 15
+            latest_below = cy <= lyv
+        if ly < top + 4:
+            ly = cy + 15
+        elif ly > h - bottom - 2:
+            ly = cy - 8
+        marks.append(f'<circle class="turn {t["kind"]}" cx="{cx:.1f}" cy="{cy:.1f}" r="4"/>'
+                     f'<text class="annot" x="{lx_t:.1f}" y="{ly:.1f}" text-anchor="{anchor}">{t["pct"]:.0f}%</text>')
+        i = len(turn_data)
+        turn_data.append({"t": f'{"牛市峰值" if t["kind"] == "peak" else "熊市谷底"} {t["seq"]}',
+                          "d": t["date"].isoformat(), "v": round(t["pe"], 1), "est": t["est"],
+                          "p": round(t["pct"], 1), "ws": t["window_start"].isoformat(), "tr": t["trunc"]})
+        hits.append(f'<circle class="hit" data-g="turn" data-i="{i}" cx="{cx:.1f}" cy="{cy:.1f}" r="9"/>')
+
+    label_y = min(lyv + 18, h - bottom - 3) if latest_below or lyv <= 30 else lyv - 9
+    latest_svg = (f'<circle class="latest" cx="{lx:.1f}" cy="{lyv:.1f}" r="4.5"/>'
+                  f'<text class="annot strong" x="{lx - 8:.1f}" y="{label_y:.1f}" '
+                  f'text-anchor="end">最新 {latest["pct"]:.0f}%</text>')
+    hover = (f'<line class="xhair" x1="0" x2="0" y1="{top}" y2="{h - bottom}" style="display:none"/>'
+             f'<circle class="xdot" r="4" cx="0" cy="0" style="display:none"/>'
+             f'<rect class="pe-hit" x="{left}" y="{top}" width="{w - left - right}" height="{h - top - bottom}"/>')
+    label = iv.window_label(percentile_years)
+    svg = (f'<svg class="pe-pct" viewBox="0 0 {w} {h}" role="img" '
+           f'aria-label="滚动{label} TTM P/E 分位：0% 为窗口内最低，100% 为最高；圆点为历次牛市峰值与熊市谷底">'
+           f'{"".join(bands)}{grid}{year_ticks}{lines}{"".join(marks)}{latest_svg}{hover}{"".join(hits)}</svg>')
+    has_trunc = any(p["trunc"] for p in points)
+    window_text = "扩展窗口（每点用此前全部观测）" if percentile_years <= 0 else f"滚动 {label}窗口"
+    legend = ('<div class="legend"><span><i class="sw line"></i>P/E 分位</span>'
+              + (f'<span><i class="sw line trunc"></i>样本不足 {label}（按已有样本计）</span>' if has_trunc else "")
+              + '<span><i class="sw dot peak"></i>牛市峰值</span><span><i class="sw dot trough"></i>熊市谷底</span>'
+              + '<span><i class="sw bull"></i>牛市</span><span><i class="sw bear"></i>熊市</span></div>')
+    caption = (f'估值分位 · {window_text} · TTM P/E 严格低于占比（与 monitor-index-valuation 同口径）'
+               + (f' · {esc(source)}' if source else ''))
+    rows = "".join(
+        f'<tr><td>{t["date"].isoformat()}</td><td>{"牛市峰值" if t["kind"] == "peak" else "熊市谷底"} {esc(t["seq"])}</td>'
+        f'<td>{"≈" if t["est"] else ""}{t["pe"]:.1f}</td><td>{t["pct"]:.1f}%</td>'
+        f'<td>{t["window_start"].isoformat()}{"（不足窗口）" if t["trunc"] else ""}</td></tr>'
+        for t in reversed(turns))
+    table = (f'<details class="table-view"><summary>峰谷 P/E 分位明细（{len(turns)} 个）</summary><table>'
+             f'<tr><th>日期</th><th>拐点</th><th>P/E</th><th>分位</th><th>窗口起点</th></tr>{rows}</table></details>'
+             if turns else "")
+    note = (f'<p class="note">每个周度观测按它之前 {label}（含当期）的观测排位，0% 为窗口内最低、100% 为最高；最新一点即一分钟结论里的估值分位。'
+            + (f'虚线段样本不足 {label}，按 {points[0]["window_start"].isoformat()} 起的已有样本计。' if has_trunc else '')
+            + '圆点按拐点 P/E（≈ 为按价格比例从此前最近观测估算，假设盈利不变）、只用拐点之前的观测排位，与报告“估值格”同口径。'
+              'P/E 只作估值注释，不参与牛熊判定。</p>')
+    figure = (f'<figure class="chart pe-chart"><figcaption>{caption}</figcaption>{legend}{svg}</figure>{note}{table}')
+    payload = {"pts": [{"x": round(x(p["date"]), 1), "y": round(y(p["pct"]), 1), "d": p["date"].isoformat(),
+                        "v": round(p["pe"], 1), "p": round(p["pct"], 1),
+                        **({"ws": p["window_start"].isoformat()} if p["trunc"] else {})} for p in points],
+               "turn": turn_data, "label": label}
+    return figure, payload
+
+
 def merge_takeaways(items: list[tuple[str, str]], computed: dict[str, tuple[str, str]]) -> list[tuple[str, str]]:
     """Report takeaways headed 天数… / 估值… are replaced in place by the computed lines
     (a report line without a computed counterpart is kept); computed lines the report
@@ -1001,11 +1191,16 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
     voided = (bear or {}).get("voided") or (bull or {}).get("voided") or []
     segments = build_segments(bull, bear)
     timeline, void_data = timeline_chart(segments, position, prices, voided, pending)
+    pe_chart, pe_data = pe_percentile_chart(
+        pe_percentile_points(pe, (lead or base)["data_date"], percentile_years),
+        pe_turning_points(segments, pe, prices, percentile_years),
+        segments, position, pending, pe_source, percentile_years=percentile_years)
     bull_html, bull_data = _side_section(bull, "bull", bull_href)
     bear_html, bear_data = _side_section(bear, "bear", bear_href)
     seg_data = [{"seq": f'{KIND_TEXT[c["kind"]]} {c["seq"]}', "s": c["start"], "e": c["end"], "d": c["days"],
                  "a": c["amp"], "c": c["cause"], "cur": c["current"]} for c in segments]
-    payload = json.dumps({"bull": bull_data, "bear": bear_data, "seg": seg_data, "void": void_data},
+    payload = json.dumps({"bull": bull_data, "bear": bear_data, "seg": seg_data, "void": void_data,
+                          "turn": pe_data.get("turn", []), "pe": pe_data},
                          ensure_ascii=False).replace("</", "<\\/")
     headline = (lead or base)["headline"]
     verdict_sub = ("" if headline.rstrip("。") == status_title
@@ -1044,6 +1239,7 @@ def render_page(bull: dict | None, bear: dict | None, bull_href: str | None, bea
   {position_block(position, threshold=threshold)}
   {timeline}
   {void_note}
+  {pe_chart}
   <div class="tiles">{"".join(tiles)}</div>
   <h3>一分钟结论</h3>
   <ol class="takeaways">{"".join(takeaways)}</ol>
@@ -1125,6 +1321,15 @@ display:flex;align-items:center;justify-content:center;margin-top:2px}
 .pline{fill:none;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}.pline.bull{stroke:var(--bull)}.pline.bear{stroke:var(--bear)}
 .pline.tail{stroke:var(--muted);stroke-dasharray:4 3}
 .void-mark{fill:var(--surface);stroke:var(--text);stroke-width:1.5}
+.pe-chart{margin:14px 0 2px}
+.pct-line{fill:none;stroke:var(--text);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.pct-line.trunc{stroke:var(--muted);stroke-dasharray:4 3}
+.turn{stroke:var(--surface);stroke-width:2}.turn.peak{fill:var(--bull)}.turn.trough{fill:var(--bear)}
+.xhair{stroke:var(--muted);stroke-width:1}.xdot{fill:var(--text);stroke:var(--surface);stroke-width:2}
+.pe-hit{fill:transparent;cursor:crosshair}
+.sw.line{height:0;border-radius:0;border-top:2px solid var(--text);vertical-align:3px}
+.sw.line.trunc{border-top:2px dashed var(--muted)}
+.sw.dot{border-radius:50%;width:9px;height:9px}.sw.dot.peak{background:var(--bull)}.sw.dot.trough{background:var(--bear)}
 .sides{display:grid;gap:10px;margin-top:6px}.side h3{margin-bottom:6px}.side+.side{border-top:1px solid var(--line);padding-top:4px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .h-sub{font-size:13px;font-weight:400;color:var(--muted)}.h-sub a{color:inherit}
@@ -1152,19 +1357,43 @@ document.querySelectorAll('.hit').forEach(el => {
     const d = (DATA[g] || [])[i];
     if (!d) return;
     marked(g, i).forEach(b => b.classList.add('hover'));
-    tip.innerHTML = `<b>${esc(d.seq)}${d.cur ? '（进行中）' : ''}</b><br>${esc(d.s)} → ${esc(d.e)}<br>` +
-      `${Math.round(d.d).toLocaleString()} 天 · ${pct(d.a)}` + (d.c ? `<br><span style="opacity:.75">${esc(d.c)}</span>` : '');
+    tip.innerHTML = g === 'turn'
+      ? `<b>${esc(d.t)}</b><br>${esc(d.d)} · PE TTM ${d.est ? '≈' : ''}${d.v.toFixed(1)} 倍<br>` +
+        `${esc(DATA.pe.label)}分位 ${d.p.toFixed(1)}%` +
+        `<br><span style="opacity:.75">窗口自 ${esc(d.ws)}${d.tr ? '（样本不足）' : ''}，只用拐点之前的观测</span>`
+      : `<b>${esc(d.seq)}${d.cur ? '（进行中）' : ''}</b><br>${esc(d.s)} → ${esc(d.e)}<br>` +
+        `${Math.round(d.d).toLocaleString()} 天 · ${pct(d.a)}` + (d.c ? `<br><span style="opacity:.75">${esc(d.c)}</span>` : '');
     tip.style.display = 'block';
   });
-  el.addEventListener('mousemove', e => {
-    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
-    tip.style.top = (e.clientY + 14) + 'px';
-  });
+  el.addEventListener('mousemove', e => place(e));
   el.addEventListener('mouseleave', () => {
     tip.style.display = 'none';
     document.querySelectorAll('.hover').forEach(b => b.classList.remove('hover'));
   });
 });
+function place(e) {
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+  tip.style.top = (e.clientY + 14) + 'px';
+}
+const peSvg = document.querySelector('svg.pe-pct');
+const PTS = (DATA.pe && DATA.pe.pts) || [];
+if (peSvg && PTS.length) {
+  const hair = peSvg.querySelector('.xhair'), dot = peSvg.querySelector('.xdot'), area = peSvg.querySelector('.pe-hit');
+  area.addEventListener('mousemove', e => {
+    const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(peSvg.getScreenCTM().inverse());
+    let lo = 0, hi = PTS.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (PTS[m].x < at.x) lo = m + 1; else hi = m; }
+    if (lo > 0 && Math.abs(PTS[lo - 1].x - at.x) < Math.abs(PTS[lo].x - at.x)) lo--;
+    const d = PTS[lo];
+    hair.setAttribute('x1', d.x); hair.setAttribute('x2', d.x); hair.style.display = '';
+    dot.setAttribute('cx', d.x); dot.setAttribute('cy', d.y); dot.style.display = '';
+    tip.innerHTML = `<b>${esc(d.d)}</b><br>PE TTM ${d.v.toFixed(1)} 倍 · ${esc(DATA.pe.label)}分位 ${d.p.toFixed(1)}%` +
+      (d.ws ? `<br><span style="opacity:.75">样本自 ${esc(d.ws)}，不足 ${esc(DATA.pe.label)}</span>` : '');
+    tip.style.display = 'block';
+    place(e);
+  });
+  area.addEventListener('mouseleave', () => { tip.style.display = 'none'; hair.style.display = 'none'; dot.style.display = 'none'; });
+}
 """
 
 
@@ -1210,7 +1439,8 @@ def run(argv: list[str]) -> Path:
                              "marks voided rallies (otherwise turning points are chained from the tables)")
     parser.add_argument("--pe-file",
                         help="optional date,pe CSV of the same index (same source and method); adds the "
-                             "PE TTM vs historical-median takeaway")
+                             "PE TTM vs historical-median takeaway and the rolling P/E percentile chart "
+                             "(peaks/troughs marked)")
     parser.add_argument("--pe-column", default="pe", help="P/E column in --pe-file (default: pe)")
     parser.add_argument("--pe-source", help="source label for the P/E series, e.g. 'StockCheck SOX.GI 周度'")
     parser.add_argument("--percentile-years", type=int, default=DEFAULT_PERCENTILE_YEARS,
