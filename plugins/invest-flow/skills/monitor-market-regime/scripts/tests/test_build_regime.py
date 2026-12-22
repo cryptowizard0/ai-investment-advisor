@@ -920,6 +920,179 @@ class IntegrationSnapshotTests(unittest.TestCase):
             self.assertEqual(saved, out_json)
             self.assertTrue(out_json.exists())
 
+    def test_cycle_bull_report_data_date_without_colon_is_quoted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json(
+                "bull", "pending", start_date="2026-11-20", latest_date="2026-12-18",
+                void_line=8408.59, settle_line=14634.72, settle_date="2027-05-19", reverse_line=8155.53,
+            )
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "SOX-close.csv", [("2026-11-20", 8408.59), ("2026-12-18", 10194.41)])
+            bull_path = monitor_dir / "monitor-index-cycle-bull-SOX-2026-12-21.md"
+            bull_path.write_text(
+                """# 费城半导体指数历史牛市周期
+
+> **分析日期：2026-12-21；市场数据截至 2026-12-18。**
+
+<!-- cycle-table:start -->
+| 序号 | 起始日 | 终止日/当前最高日 | 持续天数 | 幅度 | 主要原因 |
+|---|---|---|---|---|---|
+| 本轮反弹 | 2026-11-20 | 2026-12-18 | 28 | +21.2% | 反弹 |
+<!-- cycle-table:end -->
+
+## 当前反弹：能否升级为牛市
+
+升级为新牛市约 70%，反弹作废约 30%。
+""",
+                encoding="utf-8",
+            )
+            # Both auto-discovery and explicit --cycle-bull-report must parse 2026-12-18 and quote odds.
+            for explicit in (None, bull_path):
+                with self.subTest(explicit=bool(explicit)):
+                    snap = br.build_snapshot(
+                        "SOX", cache_root=cache_root, monitor_dir=monitor_dir,
+                        analysis_date=date(2026, 12, 21), cycle_bull_report=explicit,
+                    )
+                    self.assertEqual(snap["cycle"]["pending_odds_date"], "2026-12-18")
+                    self.assertIn("升级为新牛市约 70%", snap["cycle"]["pending_odds"])
+
+    def test_non_adjacent_and_incomplete_prior_weeks_do_not_confirm_two_weeks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed", start_date="2025-01-01", latest_date="2026-12-18")
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(
+                cache_root / "index-cycle" / "SOX-close.csv",
+                [("2025-01-01", 60.0), ("2026-10-30", 90.0), ("2026-12-18", 100.0)],
+            )
+            # Case A: 7 weeks apart (2026-10-30 and 2026-12-18) must NOT count as consecutive 2 weeks.
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-10-30.md",
+                code="SOX", analysis_date="2026-10-30", data_date="2026-10-30",
+                verdict_heading="P0 — 宽度转熊预警",
+            )
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md",
+                code="SOX", analysis_date="2026-12-18", data_date="2026-12-18",
+                verdict_heading="P0 — 宽度转熊预警",
+            )
+            snap_gap = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            self.assertEqual(snap_gap["regime"]["status"], "watch")
+            self.assertEqual(snap_gap["regime"]["streak_weeks"], 1)
+
+            # Case B: adjacent prior week has Monday-only data (2026-12-07) -> incomplete, must NOT count.
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-07.md",
+                code="SOX", analysis_date="2026-12-07", data_date="2026-12-07",
+                verdict_heading="P0 — 宽度转熊预警",
+            )
+            snap_inc = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            self.assertEqual(snap_inc["regime"]["status"], "watch")
+            self.assertEqual(snap_inc["regime"]["streak_weeks"], 1)
+
+    def test_same_week_nhnl_friday_kept_when_cycle_is_thursday(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed", latest_date="2026-12-17")  # Thursday
+            (cache_root / "index-cycle" / "NDX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "NDX-close.csv", [("2026-12-11", 99.0), ("2026-12-17", 100.0)])
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-NDX-2026-12-18.md",  # Friday, same ISO week
+                code="NDX", analysis_date="2026-12-18", data_date="2026-12-18",
+                verdict_heading="P0 — 宽度转熊预警", universe=101,
+            )
+            snap = br.build_snapshot(
+                "NDX", cache_root=cache_root, monitor_dir=monitor_dir,
+                analysis_date=date(2026, 12, 19), latest_trading_day=date(2026, 12, 17),
+            )
+            self.assertEqual(snap["nhnl"]["freshness"], "最新")
+            self.assertTrue(snap["regime"]["conflict_evaluated"])
+            self.assertEqual(snap["nhnl"]["data_date"], "2026-12-18")
+            self.assertEqual(snap["regime"]["status"], "watch")
+
+    def test_saturday_new_years_day_is_not_prior_dec31_holiday(self) -> None:
+        self.assertTrue(br.is_trading_day(date(2021, 12, 31), True))
+        self.assertTrue(br.is_trading_day(date(2027, 12, 31), True))
+        self.assertFalse(br.is_trading_day(date(2023, 1, 2), True))
+        self.assertFalse(br.is_trading_day(date(2026, 12, 25), True))
+
+    def test_e2e_cycle_direction_change_and_both_tuesday_half_week(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            # Prior week (2026-12-11): bear with P0; current week (2026-12-18): settles into bull with P0 -> streak resets to 1.
+            _write_close_csv(
+                cache_root / "index-cycle" / "SOX-close.csv",
+                [
+                    ("2026-10-01", 100.0),
+                    ("2026-11-20", 80.0),
+                    ("2026-12-11", 85.0),   # still bear on 12-11 (below 96)
+                    ("2026-12-18", 105.0),  # breaks prior peak 100 -> confirmed bull on 12-18
+                ],
+            )
+            bull_cj = _make_cycles_json(
+                "bull", "confirmed", start_date="2026-11-20", start_close=80.0,
+                extreme_date="2026-12-18", extreme_close=105.0,
+                latest_date="2026-12-18", latest_close=105.0, reverse_line=84.0,
+            )
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(bull_cj), encoding="utf-8")
+            p0_weeks = [(d.strftime("%Y-%m-%d"), 0.0, 1, 1) for d in pd.date_range("2026-10-02", "2026-11-27", freq="W-FRI")]
+            p0_weeks += [
+                ("2026-12-04", -0.1, 0, 2),
+                ("2026-12-11", -0.1, 0, 2),  # P0 while bear
+                ("2026-12-18", -0.1, 0, 2),  # P0 after switching to bull
+            ]
+            _write_breadth_csv(cache_root / "nhnl" / "nhnl_daily_SOX.csv", p0_weeks)
+            snap_flip = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            self.assertEqual(snap_flip["cycle"]["state"], "bull")
+            self.assertEqual(snap_flip["regime"]["status"], "watch")
+            self.assertEqual(snap_flip["regime"]["streak_weeks"], 1)
+
+            # Both cycle and NH-NL only through Tuesday 2026-12-15, run on Saturday 2026-12-19 -> still in progress (watch).
+            tue_cj = _make_cycles_json(
+                "bull", "confirmed", start_date="2025-01-01",
+                latest_date="2026-12-15", latest_close=100.0, reverse_line=80.0,
+            )
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(tue_cj), encoding="utf-8")
+            _write_close_csv(
+                cache_root / "index-cycle" / "SOX-close.csv",
+                [("2025-01-01", 60.0), ("2026-12-11", 99.0), ("2026-12-15", 100.0)],
+            )
+            tue_rows = []
+            for fri_str in [d.strftime("%Y-%m-%d") for d in pd.date_range("2026-10-09", "2026-11-20", freq="W-FRI")]:
+                for day in pd.bdate_range(end=fri_str, periods=5):
+                    tue_rows.append({"date": day.strftime("%Y-%m-%d"), "nh": 1, "nl": 1, "daily_nhnl": 0, "weekly_nhnl": 0, "weekly_ratio": 0.0, "n_eligible": 30, "index_close": 100.0})
+            for fri_str in ("2026-11-27", "2026-12-04", "2026-12-11"):
+                for day in pd.bdate_range(end=fri_str, periods=5):
+                    tue_rows.append({"date": day.strftime("%Y-%m-%d"), "nh": 0, "nl": 0, "daily_nhnl": 0, "weekly_nhnl": 0, "weekly_ratio": 0.0, "n_eligible": 30, "index_close": 100.0})
+            for day_str in ("2026-12-14", "2026-12-15"):
+                tue_rows.append({"date": day_str, "nh": 0, "nl": 0, "daily_nhnl": 0, "weekly_nhnl": 0, "weekly_ratio": 0.0, "n_eligible": 30, "index_close": 100.0})
+            pd.DataFrame(tue_rows).to_csv(cache_root / "nhnl" / "nhnl_daily_SOX.csv", index=False)
+            snap_tue = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 19))
+            self.assertTrue(snap_tue["nhnl"]["week_in_progress"])
+            self.assertEqual(snap_tue["regime"]["status"], "watch")
+            self.assertEqual(snap_tue["regime"]["streak_weeks"], 1)
+
+    def test_prior_week_superseded_review_report_is_disclosed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed", start_date="2025-01-01", latest_date="2026-12-18")
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "SOX-close.csv", [("2025-01-01", 60.0), ("2026-12-11", 99.0), ("2026-12-18", 100.0)])
+            weeks = [(d.strftime("%Y-%m-%d"), 0.0, 1, 1) for d in pd.date_range("2026-10-09", "2026-12-18", freq="W-FRI")]
+            _write_breadth_csv(cache_root / "nhnl" / "nhnl_daily_SOX.csv", weeks)
+            # Prior week has a Thursday-cutoff human review report (2026-12-10), superseded by Friday CSV (2026-12-11).
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-10.md",
+                code="SOX", analysis_date="2026-12-10", data_date="2026-12-10",
+                verdict_heading="NEUTRAL（名义）— 实质为 P0 宽度转熊预警",
+            )
+            snap = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            md = br.render_markdown(snap)
+            self.assertTrue(any("monitor-nhnl-bottom-SOX-2026-12-10.md" in n for n in snap["nhnl"]["notes"]))
+            self.assertIn("早于同周 CSV", md)
+            self.assertIn("复核状态 P0", md)
+
 
 if __name__ == "__main__":
     unittest.main()

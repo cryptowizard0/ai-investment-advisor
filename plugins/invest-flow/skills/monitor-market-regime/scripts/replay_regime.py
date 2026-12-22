@@ -227,6 +227,7 @@ def replay_index(
             p1_reappeared=p1_reappeared,
             prior_weeks=prior_weeks,
             week_in_progress=False,
+            current_week_date=fri,
             conflict_evaluated=True,
         )
 

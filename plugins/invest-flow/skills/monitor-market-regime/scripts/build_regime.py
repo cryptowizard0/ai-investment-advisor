@@ -103,7 +103,7 @@ PROMPT_DISPLAY = {
 
 REPORT_FILE_RE_TEMPLATE = r"^{prefix}-{code}-(\d{{4}}-\d{{2}}-\d{{2}})(?:\((\d+)\))?\.md$"
 REASON_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-CYCLE_DATA_DATE_RE = re.compile(r"数据截至[：:]\s*(\d{4}-\d{2}-\d{2})")
+CYCLE_DATA_DATE_RE = re.compile(r"数据截至[：:]?\s*(\d{4}-\d{2}-\d{2})")
 CYCLE_ANALYSIS_DATE_RE = re.compile(r"分析日期[：:]\s*(\d{4}-\d{2}-\d{2})")
 CYCLE_TABLE_RE = re.compile(r"<!--\s*cycle-table:start\s*-->(.*?)<!--\s*cycle-table:end\s*-->", re.S)
 
@@ -376,6 +376,7 @@ def evaluate_regime(
     p1_reappeared: bool | None = None,
     prior_weeks: list[dict[str, Any]] | None = None,
     week_in_progress: bool = False,
+    current_week_date: date | None = None,
     conflict_evaluated: bool = True,
     skip_reason: str | None = None,
 ) -> dict[str, Any]:
@@ -433,7 +434,20 @@ def evaluate_regime(
         return base
 
     streak = 0 if week_in_progress else 1
+    expected_prev_monday = (
+        monday_of_week(current_week_date) - timedelta(days=7)
+        if current_week_date is not None
+        else None
+    )
     for prev in reversed(prior_weeks or []):
+        if prev.get("week_complete") is False:
+            break
+        prev_end = prev.get("week_end")
+        if prev_end:
+            prev_mon = monday_of_week(cc.parse_date(str(prev_end)))
+            if expected_prev_monday is not None and prev_mon != expected_prev_monday:
+                break
+            expected_prev_monday = prev_mon - timedelta(days=7)
         if prev.get("cycle_state") != cycle_state:
             break
         prev_leg = prev.get("cycle_leg_start")
@@ -487,6 +501,10 @@ def same_iso_week(left: date, right: date) -> bool:
     return iso_week(left) == iso_week(right)
 
 
+def monday_of_week(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
 def friday_of_week(day: date) -> date:
     return day + timedelta(days=(4 - day.weekday()))
 
@@ -536,7 +554,6 @@ def _observed_holiday(day: date) -> date:
 def _us_market_holidays(year: int) -> set[date]:
     """Standard NYSE/Nasdaq full-day market holidays observed in ``year``."""
     holidays = {
-        _observed_holiday(date(year, 1, 1)),
         _nth_weekday(year, 1, 0, 3),        # MLK Day
         _nth_weekday(year, 2, 0, 3),        # Presidents' Day
         _easter_sunday(year) - timedelta(days=2),  # Good Friday
@@ -546,12 +563,14 @@ def _us_market_holidays(year: int) -> set[date]:
         _nth_weekday(year, 11, 3, 4),       # Thanksgiving Day
         _observed_holiday(date(year, 12, 25)),  # Christmas Day
     }
+    # On NYSE/Nasdaq, New Year's Day falling on Saturday is NOT observed on prior Dec 31.
+    ny = date(year, 1, 1)
+    if ny.weekday() < 5:
+        holidays.add(ny)
+    elif ny.weekday() == 6:
+        holidays.add(date(year, 1, 2))
     if year >= 2022:
         holidays.add(_observed_holiday(date(year, 6, 19)))  # Juneteenth
-    # Next year's New Year's Day observed on Dec 31 of ``year`` when Jan 1 is Saturday.
-    next_ny = _observed_holiday(date(year + 1, 1, 1))
-    if next_ny.year == year:
-        holidays.add(next_ny)
     return holidays
 
 
@@ -960,7 +979,10 @@ def _reconstruct_prior_weeks(
     daily: pd.DataFrame | None,
     reports_by_week: dict[tuple[int, int], dict[str, Any]],
     cycle_info: dict[str, Any],
-) -> tuple[list[dict[str, Any]], bool | None]:
+    *,
+    is_us_market: bool,
+    analysis_date: date,
+) -> tuple[list[dict[str, Any]], bool | None, list[str]]:
     """Build ordered prior weekly snapshots for Rules 1 and 3."""
     csv_week_keys: set[tuple[int, int]] = set()
     if daily is not None and not daily.empty:
@@ -981,6 +1003,7 @@ def _reconstruct_prior_weeks(
 
     prices = cycle_info.get("prices") or []
     prior_weeks: list[dict[str, Any]] = []
+    prior_notes: list[str] = []
     seen_non_p1 = False
 
     for wk in selected_keys:
@@ -1000,6 +1023,20 @@ def _reconstruct_prior_weeks(
             assert daily is not None
             w_cls, w_p5_date = _classify_csv_upto(daily, w_date)
             w_state = w_cls["state"]
+            sup = chosen.get("superseded_report")
+            if sup is not None:
+                prior_notes.append(
+                    f"历史周 {w_date.isoformat()} 报告 {sup['path'].name}"
+                    f"（数据截至 {sup['data_date'].isoformat()}，复核状态 {sup['reviewed_state']}）"
+                    f"早于同周 CSV（{w_date.isoformat()}，脚本状态 {w_state}），已按较新 CSV 计算。"
+                )
+
+        w_complete = not detect_week_in_progress(
+            w_date,
+            analysis_date,
+            prices=prices,
+            is_us_market=is_us_market,
+        )
 
         w_cycle_state: str | None = None
         w_leg_start: str | None = None
@@ -1028,6 +1065,7 @@ def _reconstruct_prior_weeks(
 
         prior_weeks.append({
             "week_end": w_date.isoformat(),
+            "week_complete": w_complete,
             "cycle_state": w_cycle_state,
             "cycle_leg_start": w_leg_start,
             "anchor_date": w_anchor,
@@ -1047,7 +1085,7 @@ def _reconstruct_prior_weeks(
         else:
             p1_reappeared = None
 
-    return prior_weeks, p1_reappeared
+    return prior_weeks, p1_reappeared, prior_notes
 
 
 def _empty_nhnl_info(skip_reason: str, ignored_notes: list[str] | None = None) -> dict[str, Any]:
@@ -1086,13 +1124,16 @@ def _load_nhnl(
     nhnl_report_path: Path | None,
     prev_nhnl_report_path: Path | None,
     analysis_date: date,
+    as_of: date | None,
     week_in_progress_override: bool | None,
 ) -> dict[str, Any]:
+    # Allow same-ISO-week breadth data up to Friday (respecting --as-of when given).
+    nhnl_cutoff = min(friday_of_week(cycle_date), as_of) if as_of is not None else friday_of_week(cycle_date)
     csv_path = nhnl_csv_path or (cache_root / "nhnl" / f"nhnl_daily_{code}.csv")
     daily: pd.DataFrame | None = None
     if csv_path.exists():
         raw_df = pd.read_csv(csv_path, index_col=0, parse_dates=True).sort_index()
-        raw_df = raw_df.loc[: cycle_date.isoformat()]
+        raw_df = raw_df.loc[: nhnl_cutoff.isoformat()]
         if "weekly_ratio" in raw_df.columns:
             raw_df = raw_df.dropna(subset=["weekly_ratio"])
         daily = raw_df if not raw_df.empty else None
@@ -1100,7 +1141,7 @@ def _load_nhnl(
     reports_by_week, ignored_notes = _index_nhnl_reports_by_week(
         monitor_dir,
         code,
-        cycle_date,
+        nhnl_cutoff,
         explicit_report=nhnl_report_path,
         explicit_prev_report=prev_nhnl_report_path,
     )
@@ -1172,9 +1213,15 @@ def _load_nhnl(
     prior_weeks: list[dict[str, Any]] = []
     p1_reappeared: bool | None = None
     if same_week:
-        prior_weeks, p1_reappeared = _reconstruct_prior_weeks(
-            iso_week(nhnl_date), daily, reports_by_week, cycle_info
+        prior_weeks, p1_reappeared, prior_notes = _reconstruct_prior_weeks(
+            iso_week(nhnl_date),
+            daily,
+            reports_by_week,
+            cycle_info,
+            is_us_market=is_us_market,
+            analysis_date=analysis_date,
         )
+        ignored_notes.extend(prior_notes)
 
     return {
         "available": True,
@@ -1422,6 +1469,7 @@ def build_snapshot(
         nhnl_report_path=nhnl_report,
         prev_nhnl_report_path=prev_nhnl_report,
         analysis_date=today,
+        as_of=as_of,
         week_in_progress_override=week_in_progress,
     )
 
@@ -1438,6 +1486,7 @@ def build_snapshot(
         p1_reappeared=nhnl_info["p1_reappeared"],
         prior_weeks=nhnl_info["prior_weeks"],
         week_in_progress=nhnl_info["week_in_progress"],
+        current_week_date=nhnl_info["data_date"],
         conflict_evaluated=nhnl_info["conflict_evaluated"],
         skip_reason=nhnl_info["skip_reason"],
     )
@@ -1454,6 +1503,7 @@ def build_snapshot(
             p1_reappeared=nhnl_info["p1_reappeared"],
             prior_weeks=nhnl_info["prior_weeks"],
             week_in_progress=nhnl_info["week_in_progress"],
+            current_week_date=nhnl_info["data_date"],
             conflict_evaluated=True,
         )
         script_same_conclusion = (
