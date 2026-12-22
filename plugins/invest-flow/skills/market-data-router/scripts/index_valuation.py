@@ -29,6 +29,7 @@ import argparse
 import bisect
 import csv
 import json
+import math
 import sys
 import urllib.request
 from dataclasses import dataclass
@@ -95,6 +96,35 @@ def percentile_rank(value: float, values: Sequence[float]) -> float:
     if not values:
         raise ValueError("cannot rank against an empty sample")
     return sum(1 for item in values if item < value) / len(values) * 100.0
+
+
+def percentile_value(values: Sequence[float], pct: float) -> float:
+    """Empirical quantile aligned with ``percentile_rank`` (strictly-below share)."""
+    if not values:
+        raise ValueError("cannot compute quantile of an empty sample")
+    if not 0.0 <= pct <= 100.0:
+        raise ValueError(f"percentile must be between 0 and 100, got {pct}")
+    ordered = sorted(values)
+    if pct == 0.0:
+        return ordered[0]
+    if pct == 100.0:
+        return ordered[-1]
+    idx = min(math.floor(pct / 100.0 * len(ordered)), len(ordered) - 1)
+    return ordered[idx]
+
+
+def windowed_quantiles(
+    series: Series,
+    end: date,
+    years: float,
+    percentiles: Sequence[float] = (25.0, 50.0, 75.0),
+    include_end: bool = True,
+) -> dict[float, float] | None:
+    """Empirical quantiles in the trailing window (None if fewer than MIN_OBSERVATIONS)."""
+    _, values = window_values(series, end, years, include_end)
+    if len(values) < MIN_OBSERVATIONS:
+        return None
+    return {p: percentile_value(values, p) for p in percentiles}
 
 
 def window_start(end: date, years: float) -> date | None:

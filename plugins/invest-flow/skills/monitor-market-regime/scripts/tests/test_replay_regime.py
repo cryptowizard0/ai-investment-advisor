@@ -90,6 +90,36 @@ class ReplayRegimeTests(unittest.TestCase):
         self.assertIn("独立事件数", md)
         self.assertIn("未验证", md)
         self.assertIn("待确认期再现 P1", md)
+        self.assertEqual(rr.PROMPT_CATEGORIES, rr.br.PROMPT_CATEGORIES)
+
+    def test_excludes_pending_bear_trough_and_pre_settlement_peak_warning(self) -> None:
+        base_dates = pd.date_range("2025-01-03", periods=30, freq="W-FRI")
+        weeks = []
+        for i, dt in enumerate(base_dates):
+            d = dt.strftime("%Y-%m-%d")
+            if i < 6:
+                close, ratio, nh, nl = 100.0 - i * 4.0, 0.0, 0, 0  # bear 100 -> 80
+            elif i < 12:
+                # Pending rally from 80 -> 96 (still below 100 peak) with PX warning before peak
+                close, ratio, nh, nl = 96.0, 0.0, 0, 0
+            elif i < 20:
+                # Breaks above 100 -> settles into confirmed bull -> peaks at 120
+                close, ratio, nh, nl = 105.0 + (i - 12) * 2.0, 0.5, 5, 0
+            elif i < 26:
+                # Bear drop 119 -> 84
+                close, ratio, nh, nl = 119.0 - (i - 19) * 5.8, -0.1, 0, 3
+            else:
+                # Ongoing pending rally from 84 -> 102 (+21%, below 119 peak)
+                close, ratio, nh, nl = 102.0, 0.1, 2, 1
+            weeks.append((d, close, ratio, nh, nl))
+        idx_s, bd = _build_weekly_fixture(weeks)
+        result = rr.replay_index("SOX", idx_s, bd, start=date(2025, 2, 1), as_of=base_dates[-1].date())
+        # Bear trough right before ongoing pending rally (2025-06-27) is excluded.
+        trough_dates = [t["trough_date"] for t in result["observations"]["bear_troughs"]]
+        self.assertNotIn(base_dates[25].strftime("%Y-%m-%d"), trough_dates)
+        # Pre-settlement PX weeks during pending rally must not count as warned_before_peak.
+        for bp in result["observations"]["bull_peaks"]:
+            self.assertFalse(bp["warned_before_peak"])
 
 
 if __name__ == "__main__":

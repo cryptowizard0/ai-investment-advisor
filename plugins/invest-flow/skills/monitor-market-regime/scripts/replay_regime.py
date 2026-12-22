@@ -30,22 +30,8 @@ import build_regime as br  # noqa: E402
 bn = br.bn
 cc = br.cc
 
-PROMPT_CATEGORIES = (
-    ("bull", "内部转弱"),
-    ("pending", "宽度支持"),
-    ("pending", "未获宽度支持"),
-    ("pending", "强冲突：再次投降"),
-    ("bear", "底部观察区"),
-    ("bear", "可能转折"),
-)
-CATEGORY_DISPLAY = {
-    ("bull", "内部转弱"): "牛市 × 内部转弱",
-    ("pending", "宽度支持"): "待确认 × 宽度支持",
-    ("pending", "未获宽度支持"): "待确认 × 未获宽度支持",
-    ("pending", "强冲突：再次投降"): "待确认 × 再次投降",
-    ("bear", "底部观察区"): "熊市 × 底部观察区",
-    ("bear", "可能转折"): "熊市 × 可能转折",
-}
+PROMPT_CATEGORIES = br.PROMPT_CATEGORIES
+CATEGORY_DISPLAY = br.PROMPT_DISPLAY
 
 
 # --------------------------------------------------------------------------
@@ -224,13 +210,14 @@ def replay_index(
 
         p1_reappeared: bool | None = None
         if cycle_state == "pending":
-            if nhnl_state != "P1":
-                seen_non_p1 = True
-                p1_reappeared = False
-            else:
-                p1_reappeared = seen_non_p1
+            seen_non_p1, p1_reappeared = br.update_pending_p1_tracker(seen_non_p1, nhnl_state)
 
         raw_rule = br.CONFLICT_MATRIX[(cycle_state, nhnl_state)]
+        # Match Issue #35 raw sample stats: unfiltered by 2-week confirm and P5 freshness,
+        # while still distinguishing reappeared P1 from continuing P1.
+        raw_prompt_code = raw_rule.prompt_code
+        if raw_prompt_code == br.PROMPT_REAPPEARED_CAPITULATION and not p1_reappeared:
+            raw_prompt_code = None
         regime = br.evaluate_regime(
             cycle_state,
             nhnl_state,
@@ -251,8 +238,9 @@ def replay_index(
             "nhnl_state": nhnl_state,
             "p5_trigger_date": p5_date.isoformat() if p5_date else None,
             "p1_reappeared": p1_reappeared,
-            "raw_prompt": raw_rule.prompt,
-            "filtered_raw_prompt": regime["raw_prompt"],
+            "raw_prompt_code": raw_prompt_code,
+            "raw_prompt": raw_rule.prompt if raw_prompt_code else None,
+            "filtered_raw_prompt_code": regime["raw_prompt_code"],
             "filtered_status": regime["status"],
             "filtered_prompt": regime["prompt"],
             "filtered_reason": regime["filtered_reason"],
@@ -273,15 +261,15 @@ def replay_index(
     filtered_counts: dict[str, dict[str, int]] = {}
     for cat in PROMPT_CATEGORIES:
         label = CATEGORY_DISPLAY[cat]
-        raw_ev = _extract_events(records, lambda r, c=cat: c if (r["cycle_state"], r["raw_prompt"]) == c else None)
+        raw_ev = _extract_events(records, lambda r, c=cat: c if (r["cycle_state"], r["raw_prompt_code"]) == c else None)
         flt_ev = _extract_events(
             records,
-            lambda r, c=cat: c if (r["cycle_state"], r["filtered_raw_prompt"]) == c and r["filtered_status"] == "active" else None,
+            lambda r, c=cat: c if (r["cycle_state"], r["filtered_raw_prompt_code"]) == c and r["filtered_status"] == "active" else None,
         )
         raw_counts[label] = {"weeks": sum(e["weeks"] for e in raw_ev), "events": len(raw_ev)}
         filtered_counts[label] = {"weeks": sum(e["weeks"] for e in flt_ev), "events": len(flt_ev)}
 
-    # Observation 1: bull peaks & pre-bear-confirm PX/P0/P1 warnings.
+    # Observation 1: bull peaks & pre-bear-confirm PX/P0/P1 warnings (only while in bull state).
     bull_peaks = []
     for cyc in full_result.cycles:
         if cyc.kind != "bull" or cyc.status != "completed" or cyc.confirmed_date is None:
@@ -292,6 +280,7 @@ def replay_index(
         hits = [
             r for r in records
             if win_start <= cc.parse_date(r["week"]) <= cyc.confirmed_date
+            and r["cycle_state"] == "bull"
             and r["nhnl_state"] in ("PX", "P0", "P1")
         ]
         before = [r for r in hits if cc.parse_date(r["week"]) < cyc.end_date]
@@ -303,10 +292,17 @@ def replay_index(
             "first_warning": hits[0]["week"] if hits else None,
         })
 
-    # Observation 2: bear troughs & prior P1 lead times.
+    # Observation 2: bear troughs & prior P1 lead times (exclude unsettled ongoing pending rally's bear).
+    pending_start = (
+        full_result.current.start.date
+        if full_result.current is not None and full_result.current.stage == "pending"
+        else None
+    )
     bear_troughs = []
     for cyc in full_result.cycles:
         if cyc.kind != "bear" or cyc.status != "completed":
+            continue
+        if pending_start is not None and cyc.end_date == pending_start:
             continue
         if not (start <= cyc.end_date <= as_of):
             continue
@@ -334,13 +330,14 @@ def replay_index(
                 return True
         return False
 
+    weak_cat = ("bull", br.PROMPT_INTERNAL_WEAKNESS)
     weak_raw_events = _extract_events(
-        records, lambda r: "weak" if (r["cycle_state"], r["raw_prompt"]) == ("bull", "内部转弱") else None
+        records, lambda r: "weak" if (r["cycle_state"], r["raw_prompt_code"]) == weak_cat else None
     )
     weak_conf_events = _extract_events(
         records,
         lambda r: "weak"
-        if (r["cycle_state"], r["filtered_raw_prompt"]) == ("bull", "内部转弱") and r["filtered_status"] == "active"
+        if (r["cycle_state"], r["filtered_raw_prompt_code"]) == weak_cat and r["filtered_status"] == "active"
         else None,
     )
     weak_stats = {
@@ -445,7 +442,7 @@ def render_markdown(results: list[dict[str, Any]]) -> str:
             f"{r['raw_counts'][label]['weeks']} / {r['raw_counts'][label]['events']}"
             for r in results
         ]
-        note = "含 P3/P4（**未验证**）" if cat == ("bear", "可能转折") else "—"
+        note = "含 P3/P4（**未验证**）" if cat == ("bear", br.PROMPT_POSSIBLE_TURN) else "—"
         lines.append(f"| {label} | " + " | ".join(cells) + f" | {note} |")
 
     lines += [
