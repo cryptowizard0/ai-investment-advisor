@@ -156,8 +156,8 @@ CONFLICT_MATRIX: dict[tuple[str, str], CellRule] = {
     ("bear", "P6"): CellRule("无信号"),
     ("bear", "NEUTRAL"): CellRule("无信号"),
     ("bear", "PX"): CellRule("无信号"),
-    ("bear", "P1"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "停止追空，不抄底", "牛市确认线"),
-    ("bear", "P2"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "停止追空，不抄底", "牛市确认线"),
+    ("bear", "P1"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "停止追空", "牛市确认线"),
+    ("bear", "P2"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "停止追空", "牛市确认线"),
     ("bear", "P3"): CellRule(
         "提示", PROMPT_POSSIBLE_TURN, "可能转折", "停止追空，等价格确认", "牛市确认线",
         requires_two_weeks=True, unverified_sample=True,
