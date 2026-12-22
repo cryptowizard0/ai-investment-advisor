@@ -486,6 +486,7 @@ class RenderRegimeHtmlTests(unittest.TestCase):
             ])
             watch_page = out_watch.read_text(encoding="utf-8")
             self.assertIn("内部转弱（待观察）", watch_page)
+            self.assertNotIn("待观察：", watch_page)
             self.assertIn("当前·待观察", watch_page)
             self.assertIn("本周未走完", watch_page)
 
@@ -663,6 +664,254 @@ class RenderRegimeHtmlTests(unittest.TestCase):
     def test_scope_error_exits_nonzero(self) -> None:
         self.assertEqual(rrh.main(["--code", "SOXX"]), 1)
         self.assertEqual(rrh.main([]), 1)
+
+
+def _write_ndx_bull_fixture(root: Path, *, last_ratios: list[float]) -> tuple[Path, Path, Path]:
+    """NDX confirmed bull with closes + daily breadth through Friday 2026-12-18."""
+    cache_root = root / "cache"
+    monitor_dir = root / "monitor"
+    monitor_dir.mkdir(parents=True, exist_ok=True)
+    bdates = pd.bdate_range(end=pd.Timestamp("2026-12-18"), periods=300)
+    close_path = cache_root / "index-cycle" / "NDX-close.csv"
+    close_path.parent.mkdir(parents=True, exist_ok=True)
+    close_path.write_text(
+        "date,close\n"
+        + "\n".join(f"{d.strftime('%Y-%m-%d')},{16000.0 + i * 20.0:.2f}" for i, d in enumerate(bdates))
+        + "\n",
+        encoding="utf-8",
+    )
+    breadth = _write_breadth_csv(
+        cache_root / "nhnl" / "nhnl_daily_NDX.csv",
+        date(2026, 12, 18),
+        weeks=56,
+        last_ratios=last_ratios,
+        n_eligible=101,
+    )
+    return cache_root, monitor_dir, breadth
+
+
+def _write_bear_sox_cycle(cache_root: Path) -> None:
+    _write_close_csv(cache_root / "index-cycle" / "SOX-close.csv", date(2026, 12, 14), [8000.0] * 5)
+    (cache_root / "index-cycle" / "SOX-cycles.json").write_text(
+        json.dumps({
+            "params": {"threshold": 0.2, "guard_days": 180},
+            "cycles": [{
+                "kind": "bear", "status": "ongoing", "start_date": "2026-08-01", "end_date": "2026-12-18",
+                "start_close": 11000.0, "end_close": 8000.0, "duration_days": 139, "return_pct": -27.27,
+            }],
+            "voided_rallies": [],
+            "current": {
+                "kind": "bear", "stage": "confirmed", "start_date": "2026-08-01", "start_close": 11000.0,
+                "extreme_date": "2026-12-18", "extreme_close": 8000.0, "latest_date": "2026-12-18",
+                "latest_close": 8000.0, "reverse_line": 9600.0,
+            },
+        }),
+        encoding="utf-8",
+    )
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    def test_report_rerender_pins_original_cutoffs_after_caches_move_on(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _make_full_sox_fixture(Path(tmp))
+            md_text = fx["regime_md"].read_text(encoding="utf-8")
+            self.assertIn("<!-- regime-inputs:", md_text)
+
+            # Caches move on: three more sessions, a crash, and a newer cycles.json.
+            close_path = fx["cache_root"] / "index-cycle" / "SOX-close.csv"
+            with close_path.open("a", encoding="utf-8") as fh:
+                fh.write("2026-12-21,7000.00\n2026-12-22,6900.00\n2026-12-23,6800.00\n")
+            cycles_path = fx["cache_root"] / "index-cycle" / "SOX-cycles.json"
+            data = json.loads(cycles_path.read_text(encoding="utf-8"))
+            data["current"].update(latest_date="2026-12-23", latest_close=6800.0)
+            cycles_path.write_text(json.dumps(data), encoding="utf-8")
+
+            for label, report in (
+                ("marker", fx["regime_md"]),
+                ("legacy", fx["monitor_dir"] / "monitor-market-regime-SOX-2026-12-18(9).md"),
+            ):
+                with self.subTest(label):
+                    if label == "legacy":
+                        report.write_text(
+                            "\n".join(ln for ln in md_text.splitlines() if "regime-inputs" not in ln),
+                            encoding="utf-8",
+                        )
+                    out = rrh.run(["--report", str(report), "--cache-root", str(fx["cache_root"])])
+                    page = out.read_text(encoding="utf-8")
+                    self.assertIn("行情截至 2026-12-18", page)
+                    self.assertNotIn("6,800.00", page)
+                    self.assertIn("反弹（牛市待确认）", page)
+
+    def test_code_mode_links_back_to_same_day_regime_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _make_full_sox_fixture(Path(tmp))
+            out = rrh.run([
+                "--code", "SOX",
+                "--cache-root", str(fx["cache_root"]),
+                "--monitor-dir", str(fx["monitor_dir"]),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+            ])
+            page = out.read_text(encoding="utf-8")
+            self.assertIn('href="monitor-market-regime-SOX-2026-12-18.md"', page)
+
+    def test_nhnl_html_link_prefers_newest_revision_that_links_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _make_full_sox_fixture(Path(tmp))
+            newer = fx["monitor_dir"] / "monitor-nhnl-bottom-SOX-2026-12-18(1).html"
+            newer.write_text(
+                '<!doctype html><a href="monitor-nhnl-bottom-SOX-2026-12-18.md">md</a>', encoding="utf-8"
+            )
+            out = rrh.run(["--report", str(fx["regime_md"]), "--cache-root", str(fx["cache_root"])])
+            page = out.read_text(encoding="utf-8")
+            self.assertIn('href="monitor-nhnl-bottom-SOX-2026-12-18%281%29.html"', page)
+
+    def test_links_never_point_to_future_or_unused_sub_reports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_root = root / "cache"
+            monitor_dir = root / "monitor"
+            monitor_dir.mkdir(parents=True)
+            _write_bear_sox_cycle(cache_root)
+            for name in (
+                "monitor-index-cycle-bear-SOX-2027-01-08.md",
+                "monitor-index-valuation-SOX-2027-01-08.md",
+                "monitor-nhnl-bottom-SOX-2027-01-08.html",
+            ):
+                (monitor_dir / name).write_text("# future\n", encoding="utf-8")
+            # Valuation report exists for the day, but the snapshot has no valuation cache.
+            (monitor_dir / "monitor-index-valuation-SOX-2026-12-18.md").write_text("# val\n", encoding="utf-8")
+
+            out = rrh.run([
+                "--code", "SOX",
+                "--cache-root", str(cache_root),
+                "--monitor-dir", str(monitor_dir),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+            ])
+            page = out.read_text(encoding="utf-8")
+            self.assertNotIn("2027-01-08", page)
+            self.assertNotIn("monitor-index-valuation-SOX", page)
+            self.assertNotIn("monitor-nhnl-bottom-SOX", page)
+
+    def test_report_only_breadth_chart_matches_banner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_root = root / "cache"
+            monitor_dir = root / "monitor"
+            _write_bear_sox_cycle(cache_root)
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md",
+                code="SOX",
+                analysis_date="2026-12-18",
+                data_date="2026-12-18",
+                verdict_heading="P1 — 宽度投降",
+            )
+            out = rrh.run([
+                "--code", "SOX",
+                "--cache-root", str(cache_root),
+                "--monitor-dir", str(monitor_dir),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+            ])
+            page = out.read_text(encoding="utf-8")
+            self.assertIn("底部观察区", page)
+            self.assertIn("宽度读数取自 nhnl 报告", page)
+            self.assertNotIn("缺少 nhnl_daily 缓存，不判冲突", page)
+
+    def test_watch_banner_keeps_unverified_flag_for_p3(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_root = root / "cache"
+            monitor_dir = root / "monitor"
+            _write_bear_sox_cycle(cache_root)
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md",
+                code="SOX",
+                analysis_date="2026-12-18",
+                data_date="2026-12-18",
+                verdict_heading="P3 — 有效看涨背离",
+            )
+            out = rrh.run([
+                "--code", "SOX",
+                "--cache-root", str(cache_root),
+                "--monitor-dir", str(monitor_dir),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+                "--week-in-progress",
+            ])
+            page = out.read_text(encoding="utf-8")
+            self.assertIn("可能转折（待观察） · 未验证", page)
+            self.assertNotIn("待观察：", page)
+
+    def test_midweek_as_of_breadth_chart_stops_at_reading_date(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir, breadth = _write_ndx_bull_fixture(Path(tmp), last_ratios=[0.2, 0.1])
+            df = pd.read_csv(breadth)
+            df.loc[df["date"] == "2026-12-18", "weekly_ratio"] = 0.9  # Friday after the as-of date
+            df.to_csv(breadth, index=False)
+
+            snap = br.build_snapshot(
+                "NDX",
+                cache_root=cache_root,
+                monitor_dir=monitor_dir,
+                analysis_date=date(2026, 12, 16),
+                as_of=date(2026, 12, 16),
+            )
+            self.assertEqual(snap["nhnl"]["data_date"], "2026-12-16")
+            series = rrh.load_chart_series(snap, cache_root=cache_root)
+            last_ratio = float(series["breadth_weeks"]["ratio"].iloc[-1])
+            self.assertAlmostEqual(last_ratio, snap["nhnl"]["latest_ratio"])
+            self.assertNotAlmostEqual(last_ratio, 0.9)
+
+    def test_newer_cycles_json_without_closes_is_clipped_to_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_root = root / "cache"
+            cycles_path = cache_root / "index-cycle" / "000688-cycles.json"
+            cycles_path.parent.mkdir(parents=True)
+            current = {
+                "kind": "bear", "stage": "confirmed", "start_date": "2026-06-01", "start_close": 1200.0,
+                "extreme_date": "2026-12-18", "extreme_close": 900.0, "latest_date": "2026-12-18",
+                "latest_close": 900.0, "reverse_line": 1080.0,
+            }
+            cycles_path.write_text(json.dumps({
+                "cycles": [{"kind": "bear", "status": "ongoing", "start_date": "2026-06-01", "end_date": "2026-12-18",
+                            "start_close": 1200.0, "end_close": 900.0}],
+                "current": current,
+            }), encoding="utf-8")
+            snap = br.build_snapshot(
+                "STAR50", cache_root=cache_root, monitor_dir=root / "monitor",
+                analysis_date=date(2026, 12, 18), as_of=date(2026, 12, 18),
+            )
+            # Cache moves on: the bear ends and a new rally starts after the snapshot.
+            cycles_path.write_text(json.dumps({
+                "cycles": [
+                    {"kind": "bear", "status": "completed", "start_date": "2026-06-01", "end_date": "2026-12-21",
+                     "start_close": 1200.0, "end_close": 850.0},
+                    {"kind": "bull", "status": "ongoing", "start_date": "2026-12-21", "end_date": "2027-01-20",
+                     "start_close": 850.0, "end_close": 1100.0},
+                ],
+                "current": {**current, "kind": "bull", "start_date": "2026-12-21", "latest_date": "2027-01-20"},
+            }), encoding="utf-8")
+
+            cycles = rrh.load_chart_series(snap, cache_root=cache_root)["cycles"]
+            self.assertEqual([c["kind"] for c in cycles], ["bear"])
+            self.assertEqual(cycles[-1]["status"], "ongoing")
+            self.assertEqual(cycles[-1]["end_date"], "2026-12-18")
+
+    def test_invalid_snapshot_json_is_a_readable_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            broken = root / "broken.json"
+            broken.write_text("{not json", encoding="utf-8")
+            cycles_like = root / "SOX-cycles.json"
+            cycles_like.write_text(json.dumps({"cycles": [], "current": {}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "无法解析"):
+                rrh.run(["--snapshot-json", str(broken)])
+            with self.assertRaisesRegex(ValueError, "不是 build_regime.py"):
+                rrh.run(["--snapshot-json", str(cycles_like)])
+            self.assertEqual(rrh.main(["--snapshot-json", str(cycles_like)]), 1)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ the network) and emits one self-contained HTML page per index report:
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import math
 import os
@@ -68,9 +67,11 @@ DATE_FIELD_RE = {
 # Helpers & report parsing
 # --------------------------------------------------------------------------
 
-
-def esc(value: object) -> str:
-    return html.escape(str(value), quote=True)
+# Shared with the NH-NL dashboard so both pages stay visually consistent.
+esc = rnh.esc
+icon = rnh.icon
+fmt_num = rnh.fmt_num
+fmt_signed = rnh.fmt_signed
 
 
 def inline_md(text: str) -> str:
@@ -79,43 +80,16 @@ def inline_md(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
 
 
-def fmt_num(value: float, digits: int = 2) -> str:
-    return f"{value:,.{digits}f}"
-
-
 def fmt_pct(value: float, digits: int = 1) -> str:
     return f"{value:+.{digits}f}%".replace("-", "−")
-
-
-def fmt_signed(value: float, digits: int = 3) -> str:
-    return f"{value:+.{digits}f}".replace("-", "−")
 
 
 def rel_href(target: Path, out: Path) -> str:
     return quote(os.path.relpath(target.resolve(), out.resolve().parent).replace(os.sep, "/"))
 
 
-def icon(name: str, size: int = 18) -> str:
-    paths = {
-        "trend-down": '<polyline points="3,6 9,12 13,8 21,16"/><polyline points="15,16 21,16 21,10"/>',
-        "trend-up": '<polyline points="3,18 9,12 13,16 21,8"/><polyline points="15,8 21,8 21,14"/>',
-        "alert": '<path d="M12 3 L22 20 H2 Z"/><line x1="12" y1="10" x2="12" y2="14"/><circle cx="12" cy="17" r="0.6"/>',
-        "dash": '<circle cx="12" cy="12" r="9"/><line x1="8" y1="12" x2="16" y2="12"/>',
-        "doc": '<path d="M6 3 H14 L19 8 V21 H6 Z"/><polyline points="14,3 14,8 19,8"/><line x1="9" y1="13" x2="16" y2="13"/><line x1="9" y1="17" x2="16" y2="17"/>',
-        "shield": '<path d="M12 3 L20 6 V12 C20 16.5 16.5 20 12 21 C7.5 20 4 16.5 4 12 V6 Z"/>',
-        "flag": '<line x1="5" y1="21" x2="5" y2="4"/><path d="M5 4 H18 L15 8.5 L18 13 H5"/>',
-        "check": '<circle cx="12" cy="12" r="9"/><polyline points="8.5,12.5 11,15 16,9.5"/>',
-        "chart": '<polyline points="4,18 9,12 13,15 20,7"/><line x1="4" y1="20" x2="20" y2="20"/>',
-    }
-    return (
-        f'<svg class="icon" width="{size}" height="{size}" viewBox="0 0 24 24" '
-        f'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
-        f'stroke-linejoin="round" aria-hidden="true">{paths[name]}</svg>'
-    )
-
-
 def parse_regime_report(path: Path) -> dict[str, Any]:
-    """Extract code, dates, and one-minute takeaways from a finished regime report."""
+    """Extract code, dates, replay inputs, and one-minute takeaways from a finished regime report."""
     text = path.read_text(encoding="utf-8")
     code: str | None = None
     file_date: str | None = None
@@ -133,30 +107,59 @@ def parse_regime_report(path: Path) -> dict[str, Any]:
         found = pattern.search(text)
         meta[key] = found.group(1) if found else None
 
-    sections = rnh._sections(text)
-    takeaways: list[tuple[str, str]] = []
-    plain_sec = rnh._find_section(sections, "白话速读")
-    if plain_sec:
-        for item in rnh._list_items(plain_sec[1]):
-            takeaways.append(rnh._takeaway(item))
+    takeaways = [rnh.split_takeaway(item) for item in rnh.section_items(text, "白话速读")]
 
     return {
         "code": code,
         "analysis_date": meta["analysis_date"] or file_date,
         "data_date": meta["data_date"],
+        "inputs": br.read_report_inputs(text),
         "takeaways": takeaways,
     }
 
 
 def takeaways_from_snapshot(snap: dict[str, Any]) -> list[tuple[str, str]]:
-    """Fallback one-minute takeaways derived from build_regime._render_plain_summary."""
-    lines = br._render_plain_summary(snap)
-    return [rnh._takeaway(item) for item in rnh._list_items(lines)]
+    """Fallback one-minute takeaways derived from the same snapshot build_regime renders."""
+    return [rnh.split_takeaway(item) for item in br.plain_summary_items(snap)]
+
+
+def load_snapshot_json(path: Path) -> dict[str, Any]:
+    """Load a ``build_regime.py --format json`` payload, rejecting anything else with a readable error."""
+    if not path.is_file():
+        raise FileNotFoundError(f"找不到快照 JSON：{path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"快照 JSON 无法解析：{path}（{exc}）") from exc
+    required = ("analysis_date", "index", "cycle", "nhnl", "valuation", "regime", "ladder")
+    missing = [key for key in required if not isinstance(payload, dict) or key not in payload]
+    if missing or not isinstance(payload.get("index"), dict) or "code" not in payload["index"]:
+        raise ValueError(
+            f"{path} 不是 build_regime.py --format json 输出的体检快照"
+            f"（缺少字段：{', '.join(missing) or 'index.code'}）。"
+        )
+    # Multi-index comparison rows stay in the Markdown report; the dashboard covers one index.
+    return {k: v for k, v in payload.items() if k != "comparisons"}
 
 
 # --------------------------------------------------------------------------
-# Sub-report link discovery (existing local files only)
+# Sub-report link discovery (existing local files only, never future-dated)
 # --------------------------------------------------------------------------
+
+
+def _report_files(monitor_dir: Path, prefix: str, code: str, suffix: str) -> list[tuple[date, int, Path]]:
+    """All ``{prefix}-{code}-{date}[(n)]{suffix}`` files as (date, revision, path)."""
+    if not monitor_dir.is_dir():
+        return []
+    pattern = re.compile(
+        rf"^{re.escape(prefix)}-{re.escape(code)}-(\d{{4}}-\d{{2}}-\d{{2}})(?:\((\d+)\))?{re.escape(suffix)}$"
+    )
+    found: list[tuple[date, int, Path]] = []
+    for path in monitor_dir.iterdir():
+        match = pattern.match(path.name)
+        if match and path.is_file():
+            found.append((cc.parse_date(match.group(1)), int(match.group(2) or 0), path))
+    return found
 
 
 def _find_latest_file(
@@ -165,31 +168,60 @@ def _find_latest_file(
     code: str,
     suffix: str,
     max_date: date | None = None,
+    min_date: date | None = None,
 ) -> Path | None:
-    if not monitor_dir.is_dir():
-        return None
-    pattern = re.compile(
-        rf"^{re.escape(prefix)}-{re.escape(code)}-(\d{{4}}-\d{{2}}-\d{{2}})(?:\((\d+)\))?{re.escape(suffix)}$"
-    )
-    within: list[tuple[date, int, Path]] = []
-    fallback: list[tuple[date, int, Path]] = []
-    for path in monitor_dir.iterdir():
-        if not path.is_file():
-            continue
-        match = pattern.match(path.name)
-        if not match:
-            continue
-        f_date = cc.parse_date(match.group(1))
-        rev = int(match.group(2)) if match.group(2) else 0
-        if max_date is None or f_date <= max_date:
-            within.append((f_date, rev, path))
-        else:
-            fallback.append((f_date, rev, path))
-    pool = within or fallback
+    """Newest (date, revision) report within [min_date, max_date]; never falls back to later files."""
+    pool = [
+        item
+        for item in _report_files(monitor_dir, prefix, code, suffix)
+        if (max_date is None or item[0] <= max_date) and (min_date is None or item[0] >= min_date)
+    ]
     if not pool:
         return None
     pool.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return pool[0][2]
+
+
+def _paired_html(md_path: Path, monitor_dir: Path, prefix: str, code: str) -> Path | None:
+    """Newest same-date HTML revision whose page links back to ``md_path`` (render_*_html adds (n) suffixes)."""
+    match = re.search(r"-(\d{4}-\d{2}-\d{2})(?:\(\d+\))?\.md$", md_path.name)
+    if not match:
+        return None
+    md_day = cc.parse_date(match.group(1))
+    candidates = sorted(
+        (item for item in _report_files(monitor_dir, prefix, code, ".html") if item[0] == md_day),
+        key=lambda item: item[1],
+        reverse=True,
+    )
+    md_href = quote(md_path.name)
+    for _, _, html_path in candidates:
+        try:
+            body = html_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if f'href="{md_href}"' in body or f'href="./{md_href}"' in body:
+            return html_path
+    # Pages that do not link back (older renders) still pair by exact stem.
+    same_stem = md_path.with_suffix(".html")
+    return same_stem if same_stem.is_file() else None
+
+
+def _find_regime_report(monitor_dir: Path, snap: dict[str, Any]) -> Path | None:
+    """Same-day regime Markdown (newest revision) whose data cutoff matches the snapshot."""
+    day = cc.parse_date(snap["analysis_date"])
+    pool = sorted(
+        (item for item in _report_files(monitor_dir, "monitor-market-regime", snap["index"]["code"], ".md") if item[0] == day),
+        key=lambda item: item[1],
+        reverse=True,
+    )
+    for _, _, path in pool:
+        try:
+            data_date = parse_regime_report(path)["data_date"]
+        except (OSError, UnicodeDecodeError):
+            continue
+        if data_date in (None, snap["cycle"]["data_date"]):
+            return path
+    return None
 
 
 def discover_links(
@@ -203,49 +235,58 @@ def discover_links(
     nhnl_report: Path | None = None,
     valuation_report: Path | None = None,
 ) -> dict[str, Path | None]:
-    """Find existing local Markdown/HTML reports to link back to (never emits dead links)."""
+    """Find existing local Markdown/HTML reports to link back to.
+
+    Never emits dead links, never links a file dated after the analysis date, and never links a
+    sub-report for a dimension the snapshot did not use (no data, or excluded by build_regime).
+    """
     code = snap["index"]["code"]
     val_code = str(snap["index"].get("valuation_code") or code).upper()
-    max_date = cc.parse_date(snap["analysis_date"]) if snap.get("analysis_date") else None
+    max_date = cc.parse_date(snap["analysis_date"])
 
     def _existing(p: Path | None) -> Path | None:
         return p if (p is not None and p.is_file()) else None
 
-    md_path = _existing(regime_md)
+    md_path = _existing(regime_md) or _find_regime_report(monitor_dir, snap)
 
+    # cycle: a pending rally only links the bull report build_regime accepted for this leg.
     cyc_bull = _existing(cycle_bull_report)
-    if cyc_bull is None and snap["cycle"].get("bull_report"):
-        cyc_bull = _existing(Path(snap["cycle"]["bull_report"]))
     if cyc_bull is None:
-        cyc_bull = _find_latest_file(monitor_dir, "monitor-index-cycle-bull", code, ".md", max_date)
+        if snap["cycle"]["state"] == "pending":
+            cyc_bull = _existing(Path(snap["cycle"]["bull_report"])) if snap["cycle"].get("bull_report") else None
+        else:
+            cyc_bull = _find_latest_file(monitor_dir, "monitor-index-cycle-bull", code, ".md", max_date)
+    cyc_bear = _existing(cycle_bear_report) or _find_latest_file(
+        monitor_dir, "monitor-index-cycle-bear", code, ".md", max_date
+    )
+    cyc_html = _existing(cycle_html) or _find_latest_file(monitor_dir, "monitor-index-cycle", code, ".html", max_date)
 
-    cyc_bear = _existing(cycle_bear_report)
-    if cyc_bear is None:
-        cyc_bear = _find_latest_file(monitor_dir, "monitor-index-cycle-bear", code, ".md", max_date)
-
-    cyc_html = _existing(cycle_html)
-    if cyc_html is None:
-        cyc_html = _find_latest_file(monitor_dir, "monitor-index-cycle", code, ".html", max_date)
-
-    nhnl_md = _existing(nhnl_report)
-    if nhnl_md is None:
-        src = snap["nhnl"].get("source")
-        if src and str(src).endswith(".md"):
-            nhnl_md = _existing(Path(src))
-    if nhnl_md is None:
-        nhnl_md = _find_latest_file(monitor_dir, "monitor-nhnl-bottom", code, ".md", max_date)
-
+    # NH-NL: only when the snapshot actually read breadth data.
+    nhnl_md: Path | None = None
     nhnl_html: Path | None = None
-    if nhnl_md is not None:
-        nhnl_html = _existing(nhnl_md.with_suffix(".html"))
-    if nhnl_html is None:
-        nhnl_html = _find_latest_file(monitor_dir, "monitor-nhnl-bottom", code, ".html", max_date)
+    nhnl = snap["nhnl"]
+    if nhnl["available"]:
+        nhnl_md = _existing(nhnl_report)
+        src = nhnl.get("source")
+        if nhnl_md is None and src and str(src).endswith(".md"):
+            nhnl_md = _existing(Path(src))
+        if nhnl_md is None and nhnl.get("data_date"):
+            # CSV-sourced reading: link a report covering the same week, not an older one.
+            nhnl_week_start = br.monday_of_week(cc.parse_date(nhnl["data_date"]))
+            nhnl_md = _find_latest_file(
+                monitor_dir, "monitor-nhnl-bottom", code, ".md", max_date, min_date=nhnl_week_start
+            )
+        if nhnl_md is not None:
+            nhnl_html = _paired_html(nhnl_md, nhnl_md.parent, "monitor-nhnl-bottom", code)
 
-    val_md = _existing(valuation_report)
-    if val_md is None:
-        val_md = _find_latest_file(monitor_dir, "monitor-index-valuation", code, ".md", max_date)
-    if val_md is None and val_code != code:
-        val_md = _find_latest_file(monitor_dir, "monitor-index-valuation", val_code, ".md", max_date)
+    # Valuation: only when the shared cache produced a reading.
+    val_md: Path | None = None
+    if snap["valuation"]["available"]:
+        val_md = _existing(valuation_report) or _find_latest_file(
+            monitor_dir, "monitor-index-valuation", code, ".md", max_date
+        )
+        if val_md is None and val_code != code:
+            val_md = _find_latest_file(monitor_dir, "monitor-index-valuation", val_code, ".md", max_date)
 
     return {
         "regime_md": md_path,
@@ -259,8 +300,39 @@ def discover_links(
 
 
 # --------------------------------------------------------------------------
-# Local cache loaders for charts (strictly offline)
+# Local cache loaders for charts (strictly offline, cut at the snapshot's own dates)
 # --------------------------------------------------------------------------
+
+
+def _snapshot_source(snap_section: dict[str, Any], key: str, suffix: str) -> Path | None:
+    raw = snap_section.get(key)
+    if raw and str(raw).endswith(suffix):
+        candidate = Path(str(raw))
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _cycles_upto(cycles: list[dict[str, Any]], current: dict[str, Any]) -> list[dict[str, Any]]:
+    """Clip a newer cycles.json history to the snapshot: completed legs before the current leg + the current leg."""
+    cur_start = cc.parse_date(str(current["start_date"]))
+    clipped: list[dict[str, Any]] = []
+    for c in cycles:
+        if cc.parse_date(str(c["start_date"])) >= cur_start:
+            break
+        leg = dict(c)
+        if c.get("status") == "ongoing" or cc.parse_date(str(c["end_date"])) > cur_start:
+            leg.update(status="completed", end_date=str(current["start_date"]), end_close=current["start_close"])
+        clipped.append(leg)
+    clipped.append({
+        "kind": current["kind"],
+        "status": "ongoing",
+        "start_date": str(current["start_date"]),
+        "end_date": str(current["latest_date"]),
+        "start_close": current["start_close"],
+        "end_close": current["latest_close"],
+    })
+    return clipped
 
 
 def load_chart_series(
@@ -272,82 +344,79 @@ def load_chart_series(
     nhnl_csv: Path | None = None,
     valuation_file: Path | None = None,
 ) -> dict[str, Any]:
-    """Load local cache series for the price, breadth, and valuation charts."""
+    """Load chart series from the same caches and cutoffs the snapshot used.
+
+    Every cutoff comes from the snapshot (cycle data date, NH-NL data date, valuation
+    observation date) and the valuation quartiles are the snapshot's own, so the charts can
+    never show data the readings did not see.
+    """
     code = snap["index"]["code"]
     val_code = str(snap["index"].get("valuation_code") or code).upper()
-    cycle_date = cc.parse_date(snap["cycle"]["data_date"])
+    cyc = snap["cycle"]
+    cycle_date = cc.parse_date(cyc["data_date"])
 
     # 1. Price closes & cycle segments
-    close_path = close_file or (cache_root / "index-cycle" / f"{code}-close.csv")
-    if not close_path.is_file() and snap["cycle"].get("source", "").endswith(".csv"):
-        candidate = Path(snap["cycle"]["source"])
-        if candidate.is_file():
-            close_path = candidate
-    prices: list[cc.PricePoint] = []
-    if close_path.is_file():
-        prices = cc.load_prices(close_path, as_of=cycle_date)
+    close_path = (
+        close_file
+        or _snapshot_source(cyc, "close_source", ".csv")
+        or _snapshot_source(cyc, "source", ".csv")
+        or (cache_root / "index-cycle" / f"{code}-close.csv")
+    )
+    prices: list[cc.PricePoint] = cc.load_prices(close_path, as_of=cycle_date) if close_path.is_file() else []
 
-    json_path = cycles_json or (cache_root / "index-cycle" / f"{code}-cycles.json")
-    if not json_path.is_file() and snap["cycle"].get("source", "").endswith(".json"):
-        candidate = Path(snap["cycle"]["source"])
-        if candidate.is_file():
-            json_path = candidate
+    json_path = (
+        cycles_json
+        or _snapshot_source(cyc, "source", ".json")
+        or (cache_root / "index-cycle" / f"{code}-cycles.json")
+    )
     cycles_list: list[dict[str, Any]] = []
-    if json_path.is_file():
-        data = json.loads(json_path.read_text(encoding="utf-8"))
-        cur = data.get("current")
-        if cur and cc.parse_date(str(cur["latest_date"])) > cycle_date and prices:
-            cycles_list = cc.detect(prices, guard_days=cc.DEFAULT_GUARD_DAYS).to_dict().get("cycles", [])
-        else:
-            cycles_list = list(data.get("cycles") or [])
+    json_data = json.loads(json_path.read_text(encoding="utf-8")) if json_path.is_file() else None
+    json_current = (json_data or {}).get("current")
+    if json_data is not None and json_current and cc.parse_date(str(json_current["latest_date"])) == cycle_date:
+        cycles_list = list(json_data.get("cycles") or [])
     elif prices:
         cycles_list = cc.detect(prices, guard_days=cc.DEFAULT_GUARD_DAYS).to_dict().get("cycles", [])
+    elif json_data is not None:
+        cycles_list = _cycles_upto(list(json_data.get("cycles") or []), cyc["current"])
 
-    # 2. Weekly NH-NL breadth
-    nhnl_path = nhnl_csv or (cache_root / "nhnl" / f"nhnl_daily_{code}.csv")
-    if not nhnl_path.is_file() and snap["nhnl"].get("source", "").endswith(".csv"):
-        candidate = Path(snap["nhnl"]["source"])
-        if candidate.is_file():
-            nhnl_path = candidate
+    # 2. Weekly NH-NL breadth, cut at the breadth reading's own date
+    nhnl = snap["nhnl"]
     breadth_weeks: pd.DataFrame | None = None
-    if nhnl_path.is_file():
-        nhnl_cutoff = br.friday_of_week(cycle_date)
-        raw_df = pd.read_csv(nhnl_path, index_col=0, parse_dates=True).sort_index()
-        raw_df = raw_df.loc[: nhnl_cutoff.isoformat()]
-        if {"nh", "nl", "weekly_ratio"}.issubset(raw_df.columns):
-            wf = rnh.weekly_frame(raw_df)
-            if not wf.empty:
-                breadth_weeks = wf.tail(BREADTH_CHART_WEEKS)
+    if nhnl["available"] and nhnl.get("data_date"):
+        nhnl_path = (
+            nhnl_csv
+            or _snapshot_source(nhnl, "source", ".csv")
+            or (cache_root / "nhnl" / f"nhnl_daily_{code}.csv")
+        )
+        if nhnl_path.is_file():
+            raw_df = pd.read_csv(nhnl_path, index_col=0, parse_dates=True).sort_index()
+            raw_df = raw_df.loc[: nhnl["data_date"]]
+            if {"nh", "nl", "weekly_ratio"}.issubset(raw_df.columns):
+                wf = rnh.weekly_frame(raw_df)
+                if not wf.empty:
+                    breadth_weeks = wf.tail(BREADTH_CHART_WEEKS)
 
-    # 3. 10-year TTM P/E series
-    val_path = valuation_file or (cache_root / "index-valuation" / f"{val_code}-pe.csv")
-    if not val_path.is_file() and snap["valuation"].get("source", "").endswith(".csv"):
-        candidate = Path(snap["valuation"]["source"])
-        if candidate.is_file():
-            val_path = candidate
+    # 3. 10-year TTM P/E series ending on the snapshot's observation date
+    val = snap["valuation"]
     val_points: list[tuple[date, float]] = []
-    val_quantiles: dict[str, float] | None = None
-    if val_path.is_file():
-        series = iv.load_series(val_path, as_of=cycle_date)
-        latest = series.latest(cycle_date)
-        if latest is not None:
-            obs_date, _ = latest
-            w_dates, w_vals = iv.window_values(
-                series, obs_date, br.DEFAULT_VALUATION_YEARS, include_end=True
-            )
+    if val["available"] and val.get("data_date"):
+        val_path = (
+            valuation_file
+            or _snapshot_source(val, "source", ".csv")
+            or (cache_root / "index-valuation" / f"{val_code}-pe.csv")
+        )
+        if val_path.is_file():
+            obs_date = cc.parse_date(val["data_date"])
+            series = iv.load_series(val_path, as_of=obs_date)
+            w_dates, w_vals = iv.window_values(series, obs_date, br.DEFAULT_VALUATION_YEARS, include_end=True)
             val_points = list(zip(w_dates, w_vals))
-            qs = iv.windowed_quantiles(
-                series, obs_date, br.DEFAULT_VALUATION_YEARS, (25.0, 50.0, 75.0), include_end=True
-            )
-            if qs is not None:
-                val_quantiles = {"p25": qs[25.0], "p50": qs[50.0], "p75": qs[75.0]}
 
     return {
         "prices": prices,
         "cycles": cycles_list,
         "breadth_weeks": breadth_weeks,
         "val_points": val_points,
-        "val_quantiles": val_quantiles,
+        "val_quantiles": val.get("quantiles") if val_points else None,
     }
 
 
@@ -506,6 +575,39 @@ def _active_cycle_lines(current: dict[str, Any]) -> list[dict[str, Any]]:
     else:
         lines.append({"label": "牛市确认", "level": float(current["reverse_line"]), "cls": "line-bull", "priority": 1})
     return lines
+
+
+HOVER_MAX_SLICES = 120
+
+
+def _hover_hits(
+    points: list[tuple[date, float]],
+    x_fn: Any,
+    *,
+    chart: str,
+    left: float,
+    plot_right: float,
+    top: float,
+    plot_bottom: float,
+    tip_fn: Any,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Downsample to <= HOVER_MAX_SLICES points (always keeping the last) and emit midpoint hit-rects + tooltip rows."""
+    stride = max(1, len(points) // HOVER_MAX_SLICES)
+    sampled = points[::stride]
+    if sampled[-1] != points[-1]:
+        sampled.append(points[-1])
+    xs = [x_fn(d) for d, _ in sampled]
+    hits: list[str] = []
+    tips: list[dict[str, Any]] = []
+    for i, (d, v) in enumerate(sampled):
+        x_l = left if i == 0 else (xs[i - 1] + xs[i]) / 2
+        x_r = plot_right if i == len(sampled) - 1 else (xs[i] + xs[i + 1]) / 2
+        hits.append(
+            f'<rect class="hit" data-chart="{chart}" data-i="{i}" data-x="{xs[i]:.1f}" '
+            f'x="{x_l:.1f}" y="{top}" width="{max(x_r - x_l, 1.0):.1f}" height="{plot_bottom - top}"/>'
+        )
+        tips.append(tip_fn(d, v))
+    return hits, tips
 
 
 def render_price_chart(
@@ -681,27 +783,12 @@ def render_price_chart(
     })
     right_labels_svg = _render_right_labels(label_items, plot_right, top + 8, plot_bottom - 6, min_gap=18.0)
 
-    # Interactive hover hits (downsampled to <=120 slices for lightweight DOM)
-    stride = max(1, len(series_pts) // 120)
-    sampled = series_pts[::stride]
-    if sampled[-1] != series_pts[-1]:
-        sampled.append(series_pts[-1])
-    xs_s = [x_fn(d) for d, _ in sampled]
-    hits_svg: list[str] = []
-    tip_data: list[dict[str, Any]] = []
+    # Interactive hover hits (downsampled for a lightweight DOM)
     phase_names = {"bull": "牛市", "pending": "反弹（牛市待确认）", "bear": "熊市"}
-    for i, (d, v) in enumerate(sampled):
-        x_l = left if i == 0 else (xs_s[i - 1] + xs_s[i]) / 2
-        x_r = plot_right if i == len(sampled) - 1 else (xs_s[i] + xs_s[i + 1]) / 2
-        hits_svg.append(
-            f'<rect class="hit" data-chart="price" data-i="{i}" data-x="{xs_s[i]:.1f}" '
-            f'x="{x_l:.1f}" y="{top}" width="{max(x_r - x_l, 1.0):.1f}" height="{plot_bottom - top}"/>'
-        )
-        tip_data.append({
-            "d": d.isoformat(),
-            "v": round(v, 2),
-            "p": phase_names.get(_phase_at(d), ""),
-        })
+    hits_svg, tip_data = _hover_hits(
+        series_pts, x_fn, chart="price", left=left, plot_right=plot_right, top=top, plot_bottom=plot_bottom,
+        tip_fn=lambda d, v: {"d": d.isoformat(), "v": round(v, 2), "p": phase_names.get(_phase_at(d), "")},
+    )
 
     scale_tag = " · 对数坐标" if use_log else ""
     legend = (
@@ -732,13 +819,17 @@ def render_breadth_chart(
 ) -> tuple[str, list[dict[str, Any]]]:
     """NH-NL weekly breadth ratio bar chart with capitulation and confirmation lines."""
     if breadth_weeks is None or breadth_weeks.empty:
-        return (
-            _empty_chart_card(
-                "宽度副图（NH-NL 周宽度比率）",
-                "缺少 nhnl_daily 缓存，不判冲突",
-            ),
-            [],
-        )
+        nhnl = snap["nhnl"]
+        if not nhnl["available"]:
+            reason = "缺少宽度数据（无 nhnl_daily 缓存与 nhnl 报告），不判冲突"
+        elif nhnl["conflict_evaluated"]:
+            reason = (
+                f"缺少 nhnl_daily 缓存，无法绘制周比率；宽度读数取自 nhnl 报告"
+                f"（{nhnl['reviewed_state']}，数据截至 {nhnl['data_date']}），已参与冲突判定"
+            )
+        else:
+            reason = "缺少 nhnl_daily 缓存，无法绘制周比率；宽度读数跨周过期，不判冲突"
+        return _empty_chart_card("宽度副图（NH-NL 周宽度比率）", reason), []
 
     ratios = breadth_weeks["ratio"]
     n_weeks = len(breadth_weeks)
@@ -927,21 +1018,10 @@ def render_valuation_chart(
     })
     right_labels = _render_right_labels(label_items, plot_right, top + 8, plot_bottom - 6, min_gap=18.0)
 
-    stride = max(1, len(val_points) // 120)
-    sampled = val_points[::stride]
-    if sampled[-1] != val_points[-1]:
-        sampled.append(val_points[-1])
-    xs_s = [x_fn(d) for d, _ in sampled]
-    hits_svg: list[str] = []
-    tip_data: list[dict[str, Any]] = []
-    for i, (d, v) in enumerate(sampled):
-        x_l = left if i == 0 else (xs_s[i - 1] + xs_s[i]) / 2
-        x_r = plot_right if i == len(sampled) - 1 else (xs_s[i] + xs_s[i + 1]) / 2
-        hits_svg.append(
-            f'<rect class="hit" data-chart="val" data-i="{i}" data-x="{xs_s[i]:.1f}" '
-            f'x="{x_l:.1f}" y="{top}" width="{max(x_r - x_l, 1.0):.1f}" height="{plot_bottom - top}"/>'
-        )
-        tip_data.append({"d": d.isoformat(), "pe": round(v, 2)})
+    hits_svg, tip_data = _hover_hits(
+        val_points, x_fn, chart="val", left=left, plot_right=plot_right, top=top, plot_bottom=plot_bottom,
+        tip_fn=lambda d, v: {"d": d.isoformat(), "pe": round(v, 2)},
+    )
 
     val = snap["valuation"]
     pct_str = f"当前 {val['percentile']:.1f}% 分位" if val.get("percentile") is not None else "样本不足"
@@ -995,6 +1075,18 @@ def _render_scope_badges(snap: dict[str, Any]) -> str:
     return f'<div class="scope-badges" aria-label="适用范围与样本提示">{"".join(badges)}</div>'
 
 
+PROMPT_STYLE = {
+    br.PROMPT_REAPPEARED_CAPITULATION: ("critical", "m-crit", "alert"),
+    br.PROMPT_BREADTH_SUPPORT: ("good", "m-good", "check"),
+}
+DEFAULT_PROMPT_STYLE = ("warn", "m-warn", "alert")
+
+
+def _prompt_style(prompt_code: str | None) -> tuple[str, str, str]:
+    """(banner pill class, matrix cell class, icon) for a build_regime prompt code."""
+    return PROMPT_STYLE.get(prompt_code or "", DEFAULT_PROMPT_STYLE)
+
+
 def _render_status_banner(snap: dict[str, Any]) -> str:
     cyc, reg, nhnl = snap["cycle"], snap["regime"], snap["nhnl"]
     state = cyc["state"]
@@ -1009,14 +1101,12 @@ def _render_status_banner(snap: dict[str, Any]) -> str:
     if not reg["conflict_evaluated"]:
         reason_tag = "无数据" if not nhnl["available"] else "跨周过期"
         pill = f'<span class="prompt-pill muted">{icon("dash", 14)}未判冲突（{reason_tag}）</span>'
-    elif reg["status"] == "watch":
-        pill = f'<span class="prompt-pill watch">{icon("alert", 14)}待观察：{esc(reg["prompt"])}</span>'
-    elif reg["status"] == "active" and reg["prompt"]:
-        is_strong = reg["prompt_code"] == br.PROMPT_REAPPEARED_CAPITULATION
-        is_support = reg["prompt_code"] == br.PROMPT_BREADTH_SUPPORT
-        p_cls = "critical" if is_strong else ("good" if is_support else "warn")
-        p_ic = "alert" if not is_support else "check"
-        unv = " · 未验证" if reg["unverified"] else ""
+    elif reg["status"] in ("watch", "active") and reg["prompt"]:
+        # build_regime already suffixes watch prompts with （待观察）; do not prefix it again.
+        p_cls, _, p_ic = _prompt_style(reg["prompt_code"])
+        if reg["status"] == "watch":
+            p_cls, p_ic = "watch", "alert"
+        unv = " · 未验证" if reg.get("unverified") else ""
         pill = f'<span class="prompt-pill {p_cls}">{icon(p_ic, 14)}{esc(reg["prompt"])}{unv}</span>'
     elif reg["relation"] == "一致":
         pill = f'<span class="prompt-pill good">{icon("check", 14)}宽度与周期一致</span>'
@@ -1082,7 +1172,7 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
     cyc_card = f"""
 <article class="card">
   <div class="card-head"><span class="card-dim">周期 · 定牛熊</span>{_fresh_pill(cyc["freshness"])}</div>
-  <div class="card-val {cyc_state_cls}">{esc(br._short_cycle_cell(snap))}</div>
+  <div class="card-val {cyc_state_cls}">{esc(br.short_cycle_cell(snap))}</div>
   <div class="card-sub">最新收盘 <strong>{fmt_num(latest_close)}</strong>（{esc(cyc["data_date"])}）</div>
   <div class="card-meta">起点 {esc(cur["start_date"])} · 极值 {fmt_num(float(cur["extreme_close"]))}（{esc(cur["extreme_date"])}）</div>
   {f'<div class="card-warn">{esc(cyc["freshness_note"])}</div>' if cyc.get("freshness_note") else ""}
@@ -1199,18 +1289,16 @@ def _cell_short_label(rule: br.CellRule) -> tuple[str, list[str], str]:
     if rule.unverified_sample:
         tags.append("未验证")
 
-    if rule.prompt == "强冲突：再次投降":
-        return "再次投降", tags, "m-crit"
-    if rule.prompt == "宽度支持":
-        return "宽度支持", tags, "m-good"
-    if rule.prompt:
-        return rule.prompt, tags, "m-warn"
+    if rule.prompt_code:
+        short = "再次投降" if rule.prompt_code == br.PROMPT_REAPPEARED_CAPITULATION else rule.prompt
+        return short or rule.prompt_code, tags, _prompt_style(rule.prompt_code)[1]
     if rule.relation == "一致":
         return "一致", tags, "m-good"
     return "无信号", tags, "m-none"
 
 
 def _render_rule_matrix(snap: dict[str, Any]) -> str:
+    conflict = br.conflict_items(snap)
     cyc_state = snap["cycle"]["state"]
     nhnl = snap["nhnl"]
     reg = snap["regime"]
@@ -1278,7 +1366,8 @@ def _render_rule_matrix(snap: dict[str, Any]) -> str:
     <thead><tr><th class="corner">cycle \\ 宽度</th>{headers}</tr></thead>
     <tbody>{"".join(rows_html)}</tbody>
   </table>
-</div>"""
+</div>
+{_bullet_box("冲突解读（当前格）", conflict) if conflict else ""}"""
 
 
 def _render_price_ladder(snap: dict[str, Any]) -> str:
@@ -1328,54 +1417,18 @@ def _render_price_ladder(snap: dict[str, Any]) -> str:
 </div>
 {settle_html}
 <p class="ladder-note">估值分位点位公式：<code>P/E 观测日收盘 × 目标分位 P/E ÷ 观测 P/E</code>（假设盈利不变，仅展示）。</p>
-<div class="sub-box">
-  <div class="sub-box-title">NH-NL 非点位触发条件</div>
-  <ul class="bullet-list">{trig_items}</ul>
+<div class="two-col">
+  <div class="sub-box">
+    <div class="sub-box-title">NH-NL 非点位触发条件</div>
+    <ul class="bullet-list">{trig_items}</ul>
+  </div>
+  {_bullet_box("下次复查条件", br.next_review_items(snap))}
 </div>"""
 
 
-def _render_conflict_and_review(snap: dict[str, Any]) -> str:
-    conflict_lines = br._render_conflict_section(snap)
-    conflict_items = [ln[2:].strip() for ln in conflict_lines if ln.startswith("- ")]
-    conflict_html = ""
-    if conflict_items:
-        lis = "".join(f"<li>{inline_md(item)}</li>" for item in conflict_items)
-        conflict_html = f'<div class="sub-box"><h3>冲突解读</h3><ul class="bullet-list">{lis}</ul></div>'
-
-    review_lines = br._render_next_review(snap)
-    review_items = [ln[2:].strip() for ln in review_lines if ln.startswith("- ")]
-    review_lis = "".join(f"<li>{inline_md(item)}</li>" for item in review_items)
-    review_html = f'<div class="sub-box"><h3>下次复查条件</h3><ul class="bullet-list">{review_lis}</ul></div>'
-
-    if conflict_html:
-        return f'<div class="two-col">{conflict_html}{review_html}</div>'
-    return review_html
-
-
-def _render_comparisons_html(snap: dict[str, Any], comparisons: list[dict[str, Any]] | None) -> str:
-    if not comparisons:
-        return ""
-    rows: list[str] = []
-    for item in [snap, *comparisons]:
-        idx = item["index"]
-        name = idx["code"]
-        if idx["type"] in ("板块", "行业") and idx.get("scope_note"):
-            name = f'{name}（{idx["scope_note"].split("，")[0]}）'
-        rows.append(
-            f'<tr><td><strong>{esc(name)}</strong></td>'
-            f'<td>{esc(br._short_cycle_cell(item))}</td>'
-            f'<td>{esc(br._short_breadth_cell(item["nhnl"]))}</td>'
-            f'<td>{esc(br._short_prompt_cell(item))}</td>'
-            f'<td>{esc(br._short_action_cell(item))}</td></tr>'
-        )
-    return f"""
-<h3>多指数对照</h3>
-<div class="table-wrap">
-  <table class="compare-table">
-    <thead><tr><th>指数</th><th>cycle</th><th>宽度</th><th>拐点提示</th><th>动作与裁决线</th></tr></thead>
-    <tbody>{"".join(rows)}</tbody>
-  </table>
-</div>"""
+def _bullet_box(title: str, items: list[str]) -> str:
+    lis = "".join(f"<li>{inline_md(item)}</li>" for item in items)
+    return f'<div class="sub-box"><div class="sub-box-title">{esc(title)}</div><ul class="bullet-list">{lis}</ul></div>'
 
 
 def render_page(
@@ -1385,7 +1438,6 @@ def render_page(
     links: dict[str, Path | None],
     out_path: Path,
     takeaways: list[tuple[str, str]] | None = None,
-    comparisons: list[dict[str, Any]] | None = None,
 ) -> str:
     idx = snap["index"]
     cyc = snap["cycle"]
@@ -1431,8 +1483,6 @@ def render_page(
     </div>
     {_render_rule_matrix(snap)}
     {_render_price_ladder(snap)}
-    {_render_conflict_and_review(snap)}
-    {_render_comparisons_html(snap, comparisons)}
   </section>
   <footer>
     口径：cycle 定牛熊（收盘价 ±20% 反转 + 180 天失败反弹作废）；NH-NL 仅辅助提示拐点（不独立宣称牛熊，不修改作废概率）；估值 10 年分位仅展示，不打分、不调整结论或动作。<br>
@@ -1571,8 +1621,8 @@ td.cell-script{border:2px dashed var(--text)}
 .m-badge.script{background:var(--line);color:var(--text)}
 .m-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:3px;margin-top:3px}
 .m-tag{font-size:10px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--muted);font-weight:500}
-table.ladder,table.compare-table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
-table.ladder th,table.ladder td,table.compare-table th,table.compare-table td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+table.ladder{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+table.ladder th,table.ladder td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
 table.ladder th:first-child,table.ladder td.num-col{text-align:right;white-space:nowrap;font-weight:600}
 table.ladder td.dist-col{white-space:nowrap;min-width:130px}
 table.ladder td.dist-col.up{color:var(--good-ink)}table.ladder td.dist-col.down{color:var(--crit-ink)}
@@ -1586,7 +1636,6 @@ tr.ladder-latest td{background:color-mix(in srgb,var(--bull) 8%,transparent)}
 .kind-pill.k-val{background:color-mix(in srgb,var(--val) 14%,transparent);color:var(--val)}
 .ladder-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
 .sub-box{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
-.sub-box h3{margin:0 0 8px;font-size:15px}
 .sub-box-title{font-size:14px;font-weight:650;margin-bottom:6px}
 .bullet-list{margin:0;padding-left:18px;font-size:14px;display:grid;gap:4px}
 .bullet-list li.muted{color:var(--muted);list-style:none;margin-left:-18px}
@@ -1642,28 +1691,35 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--report", type=Path, help="finished monitor-market-regime-{CODE}-{YYYY-MM-DD}.md report")
     parser.add_argument("--code", help="index code or alias (inferred from --report when omitted)")
     parser.add_argument("--snapshot-json", type=Path, help="optional precomputed build_regime.py --format json file")
-    parser.add_argument("--compare", action="append", default=[], help="optional extra index code(s) for comparison table")
-    parser.add_argument("--registry", type=Path, default=br.DEFAULT_REGISTRY_PATH)
-    parser.add_argument("--cache-root", type=Path, default=br.DEFAULT_CACHE_ROOT)
     parser.add_argument("--monitor-dir", type=Path, help="directory containing monitor reports (default: report parent or output/monitor)")
-    parser.add_argument("--analysis-date", type=cc.parse_date)
-    parser.add_argument("--as-of", type=cc.parse_date)
-    parser.add_argument("--latest-trading-day", type=cc.parse_date)
-    parser.add_argument("--cycles-json", type=Path)
-    parser.add_argument("--close-file", type=Path)
+    # Same snapshot inputs as build_regime.py (shared definition, no second copy).
+    br.add_snapshot_arguments(parser)
     parser.add_argument("--cycle-html", type=Path)
-    parser.add_argument("--cycle-bull-report", type=Path)
     parser.add_argument("--cycle-bear-report", type=Path)
-    parser.add_argument("--nhnl-csv", type=Path)
-    parser.add_argument("--nhnl-report", type=Path)
-    parser.add_argument("--prev-nhnl-report", type=Path)
-    parser.add_argument("--valuation-file", type=Path)
     parser.add_argument("--valuation-report", type=Path)
-    week_group = parser.add_mutually_exclusive_group()
-    week_group.add_argument("--week-in-progress", action="store_true")
-    week_group.add_argument("--week-complete", action="store_true")
     parser.add_argument("--output", type=Path, help="HTML output path (existing files get a (1) suffix)")
     return parser
+
+
+def _pin_report_inputs(args: argparse.Namespace, parsed: dict[str, Any], kwargs: dict[str, Any]) -> None:
+    """Rebuild the snapshot at the finished report's own cutoffs (explicit CLI flags still win).
+
+    Without this, re-rendering an older Markdown report after the caches moved on would draw
+    the banner/charts/matrix from newer data while quoting the old report's takeaways.
+    """
+    inputs = parsed.get("inputs") or {}
+    if args.analysis_date is None and parsed.get("analysis_date"):
+        kwargs["analysis_date"] = cc.parse_date(parsed["analysis_date"])
+    if args.as_of is None:
+        pinned = inputs.get("as_of") or parsed.get("data_date")
+        if pinned:
+            kwargs["as_of"] = cc.parse_date(pinned)
+    if args.latest_trading_day is None and inputs.get("latest_trading_day"):
+        kwargs["latest_trading_day"] = cc.parse_date(inputs["latest_trading_day"])
+    if args.as_of is None and inputs.get("nhnl_as_of"):
+        kwargs["nhnl_as_of"] = cc.parse_date(inputs["nhnl_as_of"])
+    if kwargs["week_in_progress"] is None and isinstance(inputs.get("week_in_progress"), bool):
+        kwargs["week_in_progress"] = inputs["week_in_progress"]
 
 
 def run(argv: list[str] | None = None) -> Path:
@@ -1678,56 +1734,30 @@ def run(argv: list[str] | None = None) -> Path:
         parsed_report = parse_regime_report(args.report)
 
     monitor_dir = args.monitor_dir or (args.report.parent if args.report is not None else br.DEFAULT_MONITOR_DIR)
-    week_override: bool | None = True if args.week_in_progress else (False if args.week_complete else None)
 
-    comparisons: list[dict[str, Any]] | None = None
     if args.snapshot_json is not None:
-        if not args.snapshot_json.is_file():
-            raise FileNotFoundError(f"找不到快照 JSON：{args.snapshot_json}")
-        payload = json.loads(args.snapshot_json.read_text(encoding="utf-8"))
-        comparisons = payload.get("comparisons")
-        snap = {k: v for k, v in payload.items() if k != "comparisons"}
+        snap = load_snapshot_json(args.snapshot_json)
     else:
         code = args.code or (parsed_report["code"] if parsed_report else None)
         if not code:
             raise ValueError("无法从 --report 推断指数代码，请显式传入 --code。")
-        analysis_date = args.analysis_date or (
-            cc.parse_date(parsed_report["analysis_date"])
-            if (parsed_report and parsed_report.get("analysis_date"))
-            else None
-        )
-        as_of = args.as_of
-        snap = br.build_snapshot(
-            code,
-            cache_root=args.cache_root,
-            monitor_dir=monitor_dir,
-            registry_path=args.registry,
-            analysis_date=analysis_date,
-            as_of=as_of,
-            latest_trading_day=args.latest_trading_day,
-            cycles_json=args.cycles_json,
-            close_file=args.close_file,
-            cycle_bull_report=args.cycle_bull_report,
-            nhnl_csv=args.nhnl_csv,
-            nhnl_report=args.nhnl_report,
-            prev_nhnl_report=args.prev_nhnl_report,
-            valuation_file=args.valuation_file,
-            week_in_progress=week_override,
-        )
-        if args.compare:
-            comparisons = [
-                br.build_snapshot(
-                    cmp_code,
-                    cache_root=args.cache_root,
-                    monitor_dir=monitor_dir,
-                    registry_path=args.registry,
-                    analysis_date=analysis_date,
-                    as_of=as_of,
-                    latest_trading_day=args.latest_trading_day,
-                    week_in_progress=week_override,
-                )
-                for cmp_code in args.compare
-            ]
+        kwargs = br.snapshot_kwargs(args, monitor_dir)
+        if parsed_report is not None:
+            _pin_report_inputs(args, parsed_report, kwargs)
+        snap = br.build_snapshot(code, **kwargs)
+
+    # Only quote the Markdown takeaways when they describe the same data cutoff as the snapshot.
+    takeaways: list[tuple[str, str]] | None = None
+    if parsed_report and parsed_report["takeaways"]:
+        report_date = parsed_report.get("data_date")
+        if report_date in (None, snap["cycle"]["data_date"]):
+            takeaways = parsed_report["takeaways"]
+        else:
+            print(
+                f"warning: {args.report.name} 行情数据截至 {report_date}，与本次快照 {snap['cycle']['data_date']} 不一致；"
+                "白话速读改用快照重新生成。",
+                file=sys.stderr,
+            )
 
     default_out = (
         args.report.with_suffix(".html")
@@ -1754,14 +1784,12 @@ def run(argv: list[str] | None = None) -> Path:
         nhnl_report=args.nhnl_report,
         valuation_report=args.valuation_report,
     )
-    takeaways = parsed_report["takeaways"] if (parsed_report and parsed_report["takeaways"]) else None
     html_text = render_page(
         snap,
         chart_series=chart_series,
         links=links,
         out_path=out_path,
         takeaways=takeaways,
-        comparisons=comparisons,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html_text, encoding="utf-8")

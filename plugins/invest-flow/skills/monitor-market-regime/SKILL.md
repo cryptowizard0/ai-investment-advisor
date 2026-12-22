@@ -68,7 +68,9 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
   --report output/monitor/monitor-market-regime-SOX-2026-12-22.md
 ```
 
-- 也支持直接传 `--code SOX` 或 `--snapshot-json <path>`；缺数据时显示「无数据」占位。
+- `--report` 模式按报告头部隐藏标记 `<!-- regime-inputs: … -->`（无标记的旧报告退回 `行情数据截至`）钉住原报告的行情 / 宽度截止日重建快照，缓存后续更新也不会让 HTML 与所链 `.md` 结论错位；显式传入的 `--as-of` 等参数优先。
+- 也支持直接传 `--code SOX` 或 `--snapshot-json <path>`；此时自动链接同日、同行情截止日的 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（取最新修订版）。缺数据时显示「无数据」占位，且不挂该维度的子报告链接；子报告链接只取分析日及之前的文件。
+- HTML 只覆盖单一指数：「冲突解读」并入规则矩阵下方（解释当前格），「下次复查条件」并入价位梯子旁；多指数对照只在 Markdown（`build_regime.py --compare`）中输出。
 - 在 agent 会话中交付生成的中文 Markdown 报告与 HTML 速览页路径及核心摘要；如需补充人工复核背景，仅引用子报告既有事实，不修改周期状态、提示类别、动作或作废概率。
 
 ### 第 4 步：验收检查
@@ -93,5 +95,5 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
 - `assets/report-template.md`：第一期 Markdown 报告模板。
 - `references/regime-rules.md`：七条原则、27 种冲突矩阵、6 条细则、价位梯子与历史回放依据/局限。
 - `scripts/build_regime.py`：只读汇总脚本（适用范围校验、日期对齐、冲突规则、价位梯子、Markdown/JSON 输出）。
-- `scripts/render_regime_html.py`：离线单文件 HTML 速览页渲染器（状态横幅、代表范围徽标、三维读数卡、价格主图、宽度副图、估值副图、27 格冲突矩阵、价位梯子、白话速读，链接回 md 与子报告）。
+- `scripts/render_regime_html.py`：离线单文件 HTML 速览页渲染器（状态横幅、代表范围徽标、三维读数卡、价格主图、宽度副图、估值副图、27 格冲突矩阵（含当前格冲突解读）、价位梯子（含 NH-NL 非点位触发与下次复查条件）、白话速读，链接回 md 与子报告；快照参数与 `build_regime.py` 共用同一套 CLI 定义）。
 - `scripts/replay_regime.py`：历史回放脚本（复用 `calculate_cycles.detect()` 与 `build_nhnl.classify()` 复现统计）。
