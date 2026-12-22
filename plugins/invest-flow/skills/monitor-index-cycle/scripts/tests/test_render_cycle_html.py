@@ -271,6 +271,54 @@ class TakeawayTests(unittest.TestCase):
             ).read_text(encoding="utf-8")
             self.assertIn("低于 2012 年以来中位数 30.0 倍（处于 29% 分位）", page_all)
 
+    def test_rolling_percentile_ends_on_takeaway_rank_and_flags_short_windows(self) -> None:
+        start = rh._day("2012-01-06")
+        long_pe = [(start + timedelta(weeks=i), 15.0 if i < 220 else 30.0) for i in range(758)] \
+            + [(start + timedelta(weeks=758), 22.0)]
+        points = rh.pe_percentile_points(long_pe, "2026-07-29")
+        self.assertEqual(points[0]["date"], start + timedelta(weeks=19))     # needs 20 observations
+        self.assertTrue(points[0]["trunc"])                                   # sample shorter than 10 years
+        self.assertFalse(points[-1]["trunc"])
+        self.assertEqual(round(points[-1]["pct"]), 0)                         # same as "处于 0% 分位"
+        self.assertEqual(points[-1]["date"], start + timedelta(weeks=758))
+        self.assertFalse(any(p["trunc"] for p in rh.pe_percentile_points(long_pe, "2026-07-29", 0)))
+        self.assertEqual(rh.pe_percentile_points(None, "2026-07-29"), [])
+
+    def test_turning_points_rank_only_prior_observations_like_valuation_cell(self) -> None:
+        obs_day = self.PE[25][0]                                              # P/E 35 observed here
+        wed = obs_day + timedelta(days=5)
+        segments = [
+            {"kind": "bear", "seq": "(2)", "start": "2019-06-01", "end": obs_day.isoformat(), "current": False},
+            {"kind": "bull", "seq": "(3)", "start": obs_day.isoformat(), "end": wed.isoformat(), "current": False},
+            {"kind": "bear", "seq": "(4，本轮至今)", "start": wed.isoformat(), "end": self.PE[-1][0].isoformat(),
+             "current": True},
+        ]
+        prices = [cc.PricePoint(obs_day, 100.0), cc.PricePoint(wed, 80.0)]
+        trough, peak = rh.pe_turning_points(segments, self.PE, prices)        # running cycle skipped
+        # Trough on an observation day: exact P/E 35, ranked among the 25 earlier readings 10…34.
+        self.assertEqual((trough["kind"], trough["pe"], trough["est"], trough["pct"]), ("trough", 35.0, False, 100.0))
+        # Peak between observations: 35 × 80/100 = 28 (≈), ranked among 26 readings 10…35 -> 18/26.
+        self.assertEqual((peak["kind"], peak["est"]), ("peak", True))
+        self.assertAlmostEqual(peak["pe"], 28.0)
+        self.assertAlmostEqual(peak["pct"], 18 / 26 * 100)
+        # Without prices the latest earlier observation is used as-is and flagged ≈.
+        no_px = rh.pe_turning_points(segments, self.PE, None)[1]
+        self.assertEqual((no_px["pe"], no_px["est"]), (35.0, True))
+
+    def test_page_draws_percentile_chart_only_with_pe_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bull = Path(tmp) / "monitor-index-cycle-bull-TST.md"
+            bull.write_text(BULL, encoding="utf-8")
+            pe = Path(tmp) / "pe.csv"
+            pe.write_text("date,pe\n" + "\n".join(f"{d.isoformat()},{v}" for d, v in self.PE), encoding="utf-8")
+            page = rh.run(["--report", str(bull), "--pe-file", str(pe)]).read_text(encoding="utf-8")
+            self.assertIn('<svg class="pe-pct"', page)
+            self.assertIn("估值分位 · 滚动 10 年窗口", page)
+            self.assertIn("最新 97%", page)                                    # matches the 估值 takeaway
+            self.assertIn('"pts": [', page)
+            no_pe = rh.run(["--report", str(bull)]).read_text(encoding="utf-8")
+            self.assertNotIn('<svg class="pe-pct"', no_pe)
+
     def test_merge_replaces_keeps_or_appends(self) -> None:
         md = [("状态。", ""), ("天数：旧数字。", ""), ("估值：组合 P/E 快照。", "")]
         days, pe = ("天数：新数字。", "d"), ("估值：新 PE。", "p")

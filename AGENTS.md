@@ -92,7 +92,7 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 - `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator (10y default percentile column from the shared cache, optional `--index-close` index-level column and second-ruler table)
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py` - close-to-close threshold cycle detector for index bull/bear tables, with failed-rally voiding (180-day guard) and rally-pending-bull (`反弹（牛市待确认）`) / confirmed bull state lines
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py` - splits each cycle into P/E change and implied TTM earnings change (估值杀/盈利杀) and places a pending rally (`反弹（牛市待确认）`) in its valuation cell
-- `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py` - one chart-backed HTML page per index run combining the bull and bear reports: status, position gauge, full-history log-scale bull/bear chart (optional `--prices-file` draws the real weekly line and voided-rally marks), one-minute summary with recomputed 天数-vs-median and PE-TTM-vs-median lines (optional `--pe-file`), bull-then-bear stacked per-cycle charts, links back to both dated Markdown files
+- `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py` - one chart-backed HTML page per index run combining the bull and bear reports: status, position gauge, full-history log-scale bull/bear chart (optional `--prices-file` draws the real weekly line and voided-rally marks), rolling 10-year P/E percentile chart over the bull/bear bands with finished peaks/troughs marked (optional `--pe-file`; shared `index_valuation` percentile definition, turning points ranked like `pe_decompose`'s valuation cell), one-minute summary with recomputed 天数-vs-median and PE-TTM-vs-median lines (optional `--pe-file`), bull-then-bear stacked per-cycle charts, links back to both dated Markdown files
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py` - read-only index market-regime synthesis across `monitor-index-cycle`, `monitor-nhnl-bottom`, and the shared 10-year index valuation cache (registry scope gate, 27-cell conflict matrix, price ladder, Markdown/JSON output)
@@ -264,7 +264,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-index-valuation-{CODE}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-index-cycle-bull-{CODE}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-index-cycle-bear-{CODE}-{YYYY-MM-DD}.md`
-  - `output/monitor/monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，牛熊合一、与当日 md 配对，含全历史牛熊总图）
+  - `output/monitor/monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，牛熊合一、与当日 md 配对，含全历史牛熊总图与滚动 10 年 P/E 分位图）
   - `output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，一份报告一页，链接回 md）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（只读大盘体检汇总；仅适用于已登记指数）
