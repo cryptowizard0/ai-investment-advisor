@@ -130,7 +130,9 @@ class ClassifyTests(unittest.TestCase):
     def test_prior_bull_confirmation_with_intact_breadth_is_p6(self) -> None:
         targets = [0.1] * 8 + [0.5] + [0.1] * 12
         frame = breadth_frame(targets, [2] * 21, [1] * 21)
-        self.assertEqual(bn.classify(frame, None)["state"], "P6")
+        verdict = bn.classify(frame, None)
+        self.assertEqual(verdict["state"], "P6")
+        self.assertIn("宽度牛市确认", verdict["reasons"][0])
 
     def test_non_extreme_breadth_is_neutral(self) -> None:
         frame = breadth_frame([0.1] * 12, [2] * 12, [1] * 12)

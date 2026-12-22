@@ -358,7 +358,7 @@ def ratio_chart(slug: str, weeks: pd.DataFrame, n_universe: int) -> str:
             f'{label} {fmt_signed(value)}（{fmt_signed(count, 0)} 家次）</text>')
     ticks = _month_ticks(weeks.index, xs).replace("{Y}", str(h - 6))
     return (f'<figure class="chart"><figcaption>周宽度比率（新高 − 新低，按样本数换算）</figcaption>'
-            f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="周宽度比率柱状图，含投降线与牛市确认线">'
+            f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="周宽度比率柱状图，含投降线与宽度确认线">'
             f'{grid}<line class="axis" x1="{left}" x2="{w - right}" y1="{zero:.1f}" y2="{zero:.1f}"/>'
             f'<text class="tick" x="{left - 6}" y="{zero + 4:.1f}" text-anchor="end">0</text>'
             f'{"".join(lines)}{"".join(bars)}{ticks}'

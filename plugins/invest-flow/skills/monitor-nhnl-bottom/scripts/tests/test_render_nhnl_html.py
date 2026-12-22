@@ -128,6 +128,8 @@ class RenderTests(unittest.TestCase):
             page = out.read_text(encoding="utf-8")
             self.assertIn('href="monitor-nhnl-bottom-TEST-2026-12-21.md"', page)
             self.assertIn("宽度转熊预警", page)
+            self.assertIn("宽度确认线", page)
+            self.assertNotIn("牛市确认线", page)
             self.assertIn("辅助 monitor-index-cycle", page)
             self.assertIn("脚本机械判定为 P6", page)
             self.assertIn("投降线", page)

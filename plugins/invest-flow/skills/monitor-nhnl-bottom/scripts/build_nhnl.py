@@ -235,7 +235,7 @@ def classify(breadth: pd.DataFrame, index_close: pd.Series | None) -> dict:
 
     confirm_26w = weekly.iloc[-26:][weekly.iloc[-26:] >= RATIO_BULL_CONFIRM]
     if len(confirm_26w):
-        reasons.append(f"近 26 周内有牛市确认（最近 {confirm_26w.index[-1].date()}），"
+        reasons.append(f"近 26 周内有宽度牛市确认（最近 {confirm_26w.index[-1].date()}），"
                        "当前宽度回落但未枯竭")
         return {"state": "P6", "label": STATE_LABELS["P6"], "reasons": reasons}
 
@@ -289,7 +289,7 @@ def render_markdown(result: dict) -> str:
         f"口径：{result['lookback']} 日新高/新低，周线 = 日值 5 日求和",
         f"- 阈值（比率 | 折算家次）：投降 {RATIO_CAPITULATION} | "
         f"{result['thresholds']['capitulation']:.0f}；历史极限 {RATIO_FLOOR} | "
-        f"{result['thresholds']['floor']:.0f}；牛市确认 +{RATIO_BULL_CONFIRM} | "
+        f"{result['thresholds']['floor']:.0f}；宽度牛市确认 +{RATIO_BULL_CONFIRM} | "
         f"+{result['thresholds']['bull_confirm']:.0f}",
         "",
         f"## 状态判定：{result['state']} — {result['state_label']}",
@@ -305,7 +305,7 @@ def render_markdown(result: dict) -> str:
     lines.append("- 投降周（S1）：" + (
         "、".join(f"{e['week']}（{e['ratio']:.3f}）" for e in result["capitulations"])
         if result["capitulations"] else "无"))
-    lines.append("- 牛市确认区间：" + (
+    lines.append("- 宽度牛市确认区间：" + (
         "、".join(f"{e['start']}~{e['end']}（峰值 {e['peak']:.3f}）"
                   for e in result["bull_confirms"]) if result["bull_confirms"] else "无"))
     divergence = result.get("divergence")

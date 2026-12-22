@@ -13,7 +13,7 @@ Core method (matches the skill's methodology):
 Series mode reads the shared index valuation cache
 (``market-data-router/scripts/index_valuation.py``), so the percentile
 definition, window arithmetic and minimum sample size are identical to
-monitor-index-cycle. Each window (default 5 and 10 years) gets its own column.
+monitor-index-cycle. Each window (default 10 years) gets its own column.
 Anchor mode interpolates over supplied quantile anchors for one window.
 """
 
