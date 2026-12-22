@@ -25,6 +25,7 @@ EXPECTED_SKILLS = {
     "monitor-gold",
     "monitor-index-cycle",
     "monitor-index-valuation",
+    "monitor-market-regime",
     "monitor-nhnl-bottom",
     "monitor-us-market",
     "output-report-index",
@@ -102,6 +103,11 @@ CROSS_SKILL_INVOCATIONS = {
     "skills/monitor-chain-alpha-delivery/SKILL.md": (
         "chain-alpha-company-verification",
         "chain-alpha-position-plan",
+    ),
+    "skills/monitor-market-regime/SKILL.md": (
+        "monitor-index-cycle",
+        "monitor-nhnl-bottom",
+        "monitor-index-valuation",
     ),
     "skills/research-stock/scripts/investflow_pipeline/registry.py": (
         "research-profile",

@@ -1,0 +1,90 @@
+{
+  "indices": [
+    {
+      "code": "NDX",
+      "aliases": ["^NDX", "NDX.GI", "NASDAQ100", "NASDAQ-100", "纳斯达克100", "纳指100", "纳指"],
+      "name": "纳斯达克100",
+      "type": "宽基",
+      "nominal_constituents": 101,
+      "scope_note": "",
+      "cyclical_earnings": false,
+      "nhnl_preset": "ndx",
+      "valuation_code": "NDX",
+      "yahoo_symbol": "^NDX"
+    },
+    {
+      "code": "SOX",
+      "aliases": ["^SOX", "SOX.GI", "费城半导体", "费城半导体指数"],
+      "name": "费城半导体指数",
+      "type": "行业",
+      "nominal_constituents": 30,
+      "scope_note": "只代表半导体行业，不代表大盘",
+      "cyclical_earnings": true,
+      "nhnl_preset": "sox",
+      "valuation_code": "SOX",
+      "yahoo_symbol": "^SOX"
+    },
+    {
+      "code": "SPX",
+      "aliases": ["^GSPC", "^SPX", "SPX.GI", "SP500", "S&P500", "标普500"],
+      "name": "标普500",
+      "type": "宽基",
+      "nominal_constituents": 500,
+      "scope_note": "",
+      "cyclical_earnings": false,
+      "nhnl_preset": null,
+      "valuation_code": "SPX",
+      "yahoo_symbol": "^GSPC"
+    },
+    {
+      "code": "000688",
+      "aliases": ["STAR50", "000688.SH", "科创50", "科创板50"],
+      "name": "科创50",
+      "type": "板块",
+      "nominal_constituents": 50,
+      "scope_note": "只代表科创板核心科技板块，不代表A股全市场",
+      "cyclical_earnings": false,
+      "nhnl_preset": null,
+      "valuation_code": "000688",
+      "yahoo_symbol": "000688.SS"
+    }
+  ],
+  "etf_redirects": {
+    "SOXX": "SOX",
+    "SMH": "SOX",
+    "SOXQ": "SOX",
+    "PSI": "SOX",
+    "QQQ": "NDX",
+    "QQQM": "NDX",
+    "TQQQ": "NDX",
+    "SQQQ": "NDX",
+    "SPY": "SPX",
+    "VOO": "SPX",
+    "IVV": "SPX",
+    "SPLG": "SPX",
+    "588000": "000688",
+    "588000.SH": "000688",
+    "588080": "000688",
+    "KSTR": "000688"
+  },
+  "known_stocks": [
+    "BRK.B",
+    "BRK-B",
+    "JPM",
+    "XOM",
+    "LLY",
+    "V",
+    "MA",
+    "UNH",
+    "JNJ",
+    "PG",
+    "HD",
+    "BAC",
+    "ORCL",
+    "CRM",
+    "BABA",
+    "600519",
+    "600519.SH",
+    "0700.HK"
+  ]
+}

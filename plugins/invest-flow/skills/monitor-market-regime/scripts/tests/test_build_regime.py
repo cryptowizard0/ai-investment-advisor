@@ -1,0 +1,607 @@
+import json
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import build_regime as br  # noqa: E402
+
+
+def _make_cycles_json(
+    kind: str,
+    stage: str,
+    *,
+    latest_date: str = "2026-12-18",
+    latest_close: float = 100.0,
+    start_date: str = "2026-11-20",
+    start_close: float = 80.0,
+    extreme_date: str = "2026-12-15",
+    extreme_close: float = 105.0,
+    reverse_line: float = 84.0,
+    void_line: float | None = None,
+    settle_line: float | None = None,
+    settle_date: str | None = None,
+) -> dict:
+    return {
+        "params": {"threshold": 0.2, "guard_days": 180},
+        "cycles": [],
+        "voided_rallies": [],
+        "current": {
+            "kind": kind,
+            "stage": stage,
+            "start_date": start_date,
+            "start_close": start_close,
+            "extreme_date": extreme_date,
+            "extreme_close": extreme_close,
+            "latest_date": latest_date,
+            "latest_close": latest_close,
+            "reverse_line": reverse_line,
+            "void_line": void_line,
+            "settle_line": settle_line,
+            "settle_date": settle_date,
+        },
+    }
+
+
+def _write_close_csv(path: Path, rows: list[tuple[str, float]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["date,close", *[f"{d},{c}" for d, c in rows]]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_pe_csv(path: Path, rows: list[tuple[str, float]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["date,pe", *[f"{d},{v}" for d, v in rows]]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_nhnl_report(
+    path: Path,
+    *,
+    code: str = "SOX",
+    analysis_date: str = "2026-12-18",
+    data_date: str = "2026-12-18",
+    verdict_heading: str = "P0 — 宽度转熊预警",
+    universe: int = 30,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"""# {code} NH-NL 宽度状态监控（{analysis_date}）
+
+- 分析日期：{analysis_date}；行情数据截至：{data_date}
+- 样本：{universe} 只成分（当日可判 {universe} 只）
+
+## 〇、一分钟白话速读
+
+1. **当前宽度读数需要关注。** 详情见下文。
+
+## 一、状态判定：{verdict_heading}
+
+判定理由：
+
+- 测试样本。
+
+## 五、两侧触发器（挂预警）
+
+- **恶化路径**：前哨股跌破 52 周低点。
+- **修复路径**：周比率回到 +0.357 以上。
+""",
+        encoding="utf-8",
+    )
+
+
+def _write_breadth_csv(path: Path, weekly_states: list[tuple[str, float, int, int]]) -> None:
+    """Write a synthetic daily breadth CSV where each (friday_str, ratio, nh, nl) fills 5 business days."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for fri_str, ratio, nh, nl in weekly_states:
+        fri = pd.Timestamp(fri_str)
+        days = pd.bdate_range(end=fri, periods=5)
+        for day in days:
+            rows.append({
+                "date": day.strftime("%Y-%m-%d"),
+                "nh": nh,
+                "nl": nl,
+                "daily_nhnl": nh - nl,
+                "weekly_nhnl": (nh - nl) * 5,
+                "weekly_ratio": ratio,
+                "n_eligible": 30,
+                "index_close": 100.0,
+            })
+    pd.DataFrame(rows).to_csv(path, index=False)
+
+
+class RegistryScopeTests(unittest.TestCase):
+    def test_broad_base_ndx_has_no_scope_warnings(self) -> None:
+        entry = br.resolve_index("NDX")
+        self.assertEqual(entry["code"], "NDX")
+        self.assertEqual(entry["scope_warnings"], [])
+
+    def test_aliases_map_to_canonical_codes(self) -> None:
+        self.assertEqual(br.resolve_index("STAR50")["code"], "000688")
+        self.assertEqual(br.resolve_index("star50")["code"], "000688")
+        self.assertEqual(br.resolve_index("000688.SH")["code"], "000688")
+        self.assertEqual(br.resolve_index("纳指")["code"], "NDX")
+        self.assertEqual(br.resolve_index("^SOX")["code"], "SOX")
+
+    def test_sector_and_industry_add_scope_and_small_sample_warnings(self) -> None:
+        sox = br.resolve_index("SOX")
+        self.assertIn("只代表半导体行业，不代表大盘", sox["scope_warnings"])
+        self.assertIn("宽度样本小，单只股票影响大", sox["scope_warnings"])
+
+        star = br.resolve_index("000688")
+        self.assertIn("只代表科创板核心科技板块，不代表A股全市场", star["scope_warnings"])
+        self.assertIn("宽度样本小，单只股票影响大", star["scope_warnings"])
+
+    def test_small_sample_warning_applies_regardless_of_type(self) -> None:
+        custom_registry = {
+            "indices": [
+                {
+                    "code": "MINI50",
+                    "aliases": [],
+                    "name": "测试宽基50",
+                    "type": "宽基",
+                    "nominal_constituents": 50,
+                    "scope_note": "",
+                    "cyclical_earnings": False,
+                    "nhnl_preset": None,
+                    "valuation_code": "MINI50",
+                }
+            ],
+            "etf_redirects": {},
+            "known_stocks": [],
+        }
+        entry = br.resolve_index("MINI50", custom_registry)
+        self.assertEqual(entry["scope_warnings"], ["宽度样本小，单只股票影响大"])
+
+    def test_under_20_constituents_raises_scope_error(self) -> None:
+        custom_registry = {
+            "indices": [
+                {
+                    "code": "TINY10",
+                    "aliases": [],
+                    "name": "迷你篮子",
+                    "type": "行业",
+                    "nominal_constituents": 10,
+                    "scope_note": "太小",
+                    "cyclical_earnings": False,
+                    "nhnl_preset": None,
+                    "valuation_code": "TINY10",
+                }
+            ],
+            "etf_redirects": {},
+            "known_stocks": [],
+        }
+        with self.assertRaises(br.ScopeError) as ctx:
+            br.resolve_index("TINY10", custom_registry)
+        self.assertIn("20", str(ctx.exception))
+
+    def test_etf_redirects_to_index(self) -> None:
+        for etf, target in (("SOXX", "SOX"), ("qqq", "NDX"), ("SPY", "SPX"), ("588000", "000688")):
+            with self.subTest(etf=etf):
+                with self.assertRaises(br.ScopeError) as ctx:
+                    br.resolve_index(etf)
+                self.assertIn("ETF", str(ctx.exception))
+                self.assertIn(target, str(ctx.exception))
+
+    def test_stocks_raise_with_research_redirect(self) -> None:
+        for ticker in ("NVDA", "AAPL", "BRK.B", "600519"):
+            with self.subTest(ticker=ticker):
+                with self.assertRaises(br.ScopeError) as ctx:
+                    br.resolve_index(ticker)
+                self.assertIn("research-*", str(ctx.exception))
+                self.assertIn("chain-alpha-position-plan", str(ctx.exception))
+
+    def test_unregistered_code_raises(self) -> None:
+        with self.assertRaises(br.ScopeError) as ctx:
+            br.resolve_index("UNKNOWN_IDX")
+        self.assertIn("未登记", str(ctx.exception))
+
+    def test_cli_exits_nonzero_on_scope_error(self) -> None:
+        self.assertEqual(br.main(["--code", "SOXX"]), 1)
+
+
+class ConflictMatrix27Tests(unittest.TestCase):
+    EXPECTED = {
+        ("bull", "P5"): ("一致", None, None, None),
+        ("bull", "P6"): ("一致", None, None, None),
+        ("bull", "NEUTRAL"): ("无信号", None, None, None),
+        ("bull", "P2"): ("无信号", None, None, None),
+        ("bull", "P3"): ("无信号", None, None, None),
+        ("bull", "P4"): ("无信号", None, None, None),
+        ("bull", "PX"): ("提示", "内部转弱", "暂停加仓", "熊市确认线"),
+        ("bull", "P0"): ("提示", "内部转弱", "暂停加仓", "熊市确认线"),
+        ("bull", "P1"): ("提示", "内部转弱", "暂停加仓", "熊市确认线"),
+        ("pending", "P5"): ("一致", "宽度支持", "仍按待确认处理，不提前称牛市", "转牛线 / 转牛观察日"),
+        ("pending", "P2"): ("无信号", None, None, None),
+        ("pending", "P3"): ("无信号", None, None, None),
+        ("pending", "P4"): ("无信号", None, None, None),
+        ("pending", "P6"): ("提示", "未获宽度支持", "不追涨", "作废线、转牛线"),
+        ("pending", "NEUTRAL"): ("提示", "未获宽度支持", "不追涨", "作废线、转牛线"),
+        ("pending", "PX"): ("提示", "未获宽度支持", "不追涨", "作废线、转牛线"),
+        ("pending", "P0"): ("提示", "未获宽度支持", "不追涨", "作废线、转牛线"),
+        ("pending", "P1"): ("提示", "强冲突：再次投降", "停止买入", "作废线"),
+        ("bear", "P0"): ("一致", None, None, None),
+        ("bear", "P6"): ("无信号", None, None, None),
+        ("bear", "NEUTRAL"): ("无信号", None, None, None),
+        ("bear", "PX"): ("无信号", None, None, None),
+        ("bear", "P1"): ("提示", "底部观察区", "停止追空，不抄底", "牛市确认线"),
+        ("bear", "P2"): ("提示", "底部观察区", "停止追空，不抄底", "牛市确认线"),
+        ("bear", "P3"): ("提示", "可能转折", "停止追空，等价格确认", "牛市确认线"),
+        ("bear", "P4"): ("提示", "可能转折", "停止追空，等价格确认", "牛市确认线"),
+        ("bear", "P5"): ("提示", "可能转折", "停止追空，等价格确认", "牛市确认线"),
+    }
+
+    def test_all_27_combinations_defined_and_exact(self) -> None:
+        self.assertEqual(len(br.CONFLICT_MATRIX), 27)
+        self.assertEqual(len(self.EXPECTED), 27)
+        for cycle_state in ("bull", "pending", "bear"):
+            for nhnl_state in br.NHNL_STATES:
+                with self.subTest(cycle=cycle_state, nhnl=nhnl_state):
+                    raw = br.resolve_raw_cell(
+                        cycle_state,
+                        nhnl_state,
+                        p1_reappeared=True,
+                        anchor_date=date(2026, 1, 1),
+                        p5_trigger_date=date(2026, 1, 10),
+                    )
+                    self.assertEqual(
+                        (raw["relation"], raw["prompt"], raw["action"], raw["decision_line"]),
+                        self.EXPECTED[(cycle_state, nhnl_state)],
+                    )
+
+
+class RuleDetailTests(unittest.TestCase):
+    def test_two_week_confirmation_and_watch(self) -> None:
+        one_week = br.evaluate_regime("bull", "PX", cycle_leg_start="2026-01-01", prior_weeks=[])
+        self.assertEqual(one_week["status"], "watch")
+        self.assertEqual(one_week["prompt"], "内部转弱（待观察）")
+        self.assertEqual(one_week["streak_weeks"], 1)
+        self.assertEqual(one_week["decision_line"], "熊市确认线")
+
+        two_weeks_mixed = br.evaluate_regime(
+            "bull",
+            "P0",
+            cycle_leg_start="2026-01-01",
+            prior_weeks=[{"cycle_state": "bull", "cycle_leg_start": "2026-01-01", "nhnl_state": "PX"}],
+        )
+        self.assertEqual(two_weeks_mixed["status"], "active")
+        self.assertEqual(two_weeks_mixed["prompt"], "内部转弱")
+        self.assertEqual(two_weeks_mixed["action"], "暂停加仓")
+        self.assertEqual(two_weeks_mixed["streak_weeks"], 2)
+
+        bear_p3_watch = br.evaluate_regime("bear", "P3", cycle_leg_start="2026-01-01", prior_weeks=[])
+        self.assertEqual(bear_p3_watch["status"], "watch")
+        self.assertTrue(bear_p3_watch["unverified"])
+        self.assertIn("未验证", bear_p3_watch["unverified_note"])
+
+    def test_p1_fires_immediately_without_two_week_wait(self) -> None:
+        bull_p1 = br.evaluate_regime("bull", "P1", prior_weeks=[], week_in_progress=True)
+        self.assertEqual(bull_p1["status"], "active")
+        self.assertEqual(bull_p1["prompt"], "内部转弱")
+        self.assertEqual(bull_p1["action"], "暂停加仓")
+
+        pending_p1 = br.evaluate_regime("pending", "P1", p1_reappeared=True, prior_weeks=[])
+        self.assertEqual(pending_p1["status"], "active")
+        self.assertEqual(pending_p1["prompt"], "强冲突：再次投降")
+        self.assertEqual(pending_p1["action"], "停止买入")
+
+    def test_cycle_direction_change_resets_counter(self) -> None:
+        res = br.evaluate_regime(
+            "bull",
+            "P0",
+            cycle_leg_start="2026-06-01",
+            prior_weeks=[{"cycle_state": "bear", "cycle_leg_start": "2026-03-01", "nhnl_state": "P0"}],
+        )
+        self.assertEqual(res["status"], "watch")
+        self.assertEqual(res["streak_weeks"], 1)
+
+        leg_change = br.evaluate_regime(
+            "bull",
+            "P0",
+            cycle_leg_start="2026-06-01",
+            prior_weeks=[{"cycle_state": "bull", "cycle_leg_start": "2025-01-01", "nhnl_state": "P0"}],
+        )
+        self.assertEqual(leg_change["status"], "watch")
+        self.assertEqual(leg_change["streak_weeks"], 1)
+
+    def test_p5_residual_filter_in_bear_and_pending(self) -> None:
+        residual_bear = br.evaluate_regime(
+            "bear",
+            "P5",
+            anchor_date=date(2026, 7, 17),
+            p5_trigger_date=date(2026, 7, 10),
+        )
+        self.assertEqual(residual_bear["status"], "none")
+        self.assertEqual(residual_bear["filtered_reason"], "residual_p5")
+        self.assertIsNone(residual_bear["prompt"])
+
+        fresh_bear = br.evaluate_regime(
+            "bear",
+            "P5",
+            anchor_date=date(2026, 7, 17),
+            p5_trigger_date=date(2026, 7, 24),
+            prior_weeks=[
+                {
+                    "cycle_state": "bear",
+                    "nhnl_state": "P5",
+                    "anchor_date": date(2026, 7, 17),
+                    "p5_trigger_date": date(2026, 7, 24),
+                }
+            ],
+        )
+        self.assertEqual(fresh_bear["status"], "active")
+        self.assertEqual(fresh_bear["prompt"], "可能转折")
+
+        residual_pending = br.evaluate_regime(
+            "pending",
+            "P5",
+            anchor_date=date(2026, 11, 20),
+            p5_trigger_date=date(2026, 11, 20),
+        )
+        self.assertEqual(residual_pending["status"], "none")
+        self.assertEqual(residual_pending["filtered_reason"], "residual_p5")
+
+    def test_pending_reappeared_p1_vs_continuing_p1(self) -> None:
+        continuing = br.evaluate_regime("pending", "P1", p1_reappeared=False)
+        self.assertEqual(continuing["status"], "none")
+        self.assertEqual(continuing["filtered_reason"], "continuing_p1")
+
+        reappeared = br.evaluate_regime("pending", "P1", p1_reappeared=True)
+        self.assertEqual(reappeared["status"], "active")
+        self.assertEqual(reappeared["prompt"], "强冲突：再次投降")
+
+    def test_in_progress_week_does_not_count_toward_two_week_confirm(self) -> None:
+        stay_watch = br.evaluate_regime(
+            "bull",
+            "PX",
+            cycle_leg_start="2026-01-01",
+            prior_weeks=[{"cycle_state": "bull", "cycle_leg_start": "2026-01-01", "nhnl_state": "PX"}],
+            week_in_progress=True,
+        )
+        self.assertEqual(stay_watch["status"], "watch")
+        self.assertEqual(stay_watch["streak_weeks"], 1)
+        self.assertIn("未走完", stay_watch["week_in_progress_note"])
+
+        already_two = br.evaluate_regime(
+            "bull",
+            "PX",
+            cycle_leg_start="2026-01-01",
+            prior_weeks=[
+                {"cycle_state": "bull", "cycle_leg_start": "2026-01-01", "nhnl_state": "PX"},
+                {"cycle_state": "bull", "cycle_leg_start": "2026-01-01", "nhnl_state": "P0"},
+            ],
+            week_in_progress=True,
+        )
+        self.assertEqual(already_two["status"], "active")
+        self.assertEqual(already_two["streak_weeks"], 2)
+
+
+class IntegrationSnapshotTests(unittest.TestCase):
+    def _setup_workspace(self, root: Path) -> tuple[Path, Path]:
+        cache_root = root / "cache" / "market-data"
+        monitor_dir = root / "monitor"
+        (cache_root / "index-cycle").mkdir(parents=True)
+        (cache_root / "nhnl").mkdir(parents=True)
+        (cache_root / "index-valuation").mkdir(parents=True)
+        monitor_dir.mkdir(parents=True)
+        return cache_root, monitor_dir
+
+    def _populate_pe_series(self, path: Path, end_date: str = "2026-12-18", end_pe: float = 35.0) -> None:
+        dates = pd.date_range("2016-01-01", end_date, freq="W-FRI")
+        rows = [(d.strftime("%Y-%m-%d"), round(15.0 + (i % 30), 2)) for i, d in enumerate(dates[:-1])]
+        rows.append((end_date, end_pe))
+        _write_pe_csv(path, rows)
+
+    def test_title_matches_cycle_json_regardless_of_breadth_or_valuation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            for kind, stage, expected_label in (
+                ("bull", "confirmed", "牛市"),
+                ("bull", "pending", "反弹（牛市待确认）"),
+                ("bear", "confirmed", "熊市"),
+            ):
+                with self.subTest(expected=expected_label):
+                    cj = _make_cycles_json(
+                        kind, stage,
+                        void_line=8408.59 if stage == "pending" else None,
+                        settle_line=14634.72 if stage == "pending" else None,
+                        settle_date="2027-05-19" if stage == "pending" else None,
+                    )
+                    (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+                    _write_close_csv(cache_root / "index-cycle" / "SOX-close.csv", [("2026-12-11", 98.0), ("2026-12-18", 100.0)])
+                    _write_nhnl_report(monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md", verdict_heading="P1 — 宽度投降")
+                    self._populate_pe_series(cache_root / "index-valuation" / "SOX-pe.csv", end_pe=99.0)
+                    snap = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+                    self.assertIn(f"大盘体检：{expected_label}（2026-12-18）", snap["title"])
+                    self.assertEqual(snap["regime"]["cycle_label"], expected_label)
+
+    def test_missing_breadth_runs_cleanly_without_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed")
+            (cache_root / "index-cycle" / "SPX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "SPX-close.csv", [("2026-12-11", 99.0), ("2026-12-18", 100.0)])
+            snap = br.build_snapshot("SPX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            md = br.render_markdown(snap)
+            self.assertEqual(snap["nhnl"]["freshness"], "无数据")
+            self.assertFalse(snap["regime"]["conflict_evaluated"])
+            self.assertIn("无数据", md)
+            self.assertIn("没有预警不等于安全", md)
+
+    def test_stale_cross_week_nhnl_skips_conflict_and_stale_valuation_still_displays(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed", latest_date="2026-12-18")
+            (cache_root / "index-cycle" / "NDX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "NDX-close.csv", [("2026-11-27", 95.0), ("2026-12-18", 100.0)])
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-NDX-2026-12-11.md",
+                code="NDX", analysis_date="2026-12-11", data_date="2026-12-11", verdict_heading="P0 — 宽度转熊预警", universe=101,
+            )
+            self._populate_pe_series(cache_root / "index-valuation" / "NDX-pe.csv", end_date="2026-11-27", end_pe=30.0)
+
+            snap = br.build_snapshot(
+                "NDX",
+                cache_root=cache_root,
+                monitor_dir=monitor_dir,
+                analysis_date=date(2026, 12, 22),
+                latest_trading_day=date(2026, 12, 21),
+            )
+            md = br.render_markdown(snap)
+            self.assertEqual(snap["cycle"]["freshness"], "过期")
+            self.assertEqual(snap["nhnl"]["freshness"], "过期")
+            self.assertFalse(snap["regime"]["conflict_evaluated"])
+            self.assertIsNone(snap["regime"]["prompt"])
+            self.assertEqual(snap["valuation"]["freshness"], "过期")
+            self.assertIn("30.0x", md)
+            self.assertIn("不判冲突", md)
+
+    def test_script_vs_review_override_lists_both_and_uses_review(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json(
+                "bull", "pending",
+                latest_date="2026-12-18", latest_close=10194.41,
+                void_line=8408.59, settle_line=14634.72, settle_date="2027-05-19",
+                reverse_line=9000.0,
+            )
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "SOX-close.csv", [("2026-12-11", 10000.0), ("2026-12-18", 10194.41)])
+            (monitor_dir / "monitor-index-cycle-bull-SOX-2026-12-18.md").write_text(
+                """# SOX 历史牛市周期
+
+## 当前反弹：能否升级为牛市
+
+| 线 | 数值 |
+|---|---|
+| 作废线 | 8,408.59 |
+
+结局概率点估计：作废率约 30%（区间 20%–45%）。所在格：估值已重置。
+""",
+                encoding="utf-8",
+            )
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md",
+                code="SOX",
+                verdict_heading="P6（名义）— 实质为 P0 宽度转熊预警",
+            )
+            self._populate_pe_series(cache_root / "index-valuation" / "SOX-pe.csv", end_date="2026-12-18", end_pe=35.0)
+            snap = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            ndx_cj = _make_cycles_json("bull", "confirmed", latest_date="2026-12-18", latest_close=20000.0, reverse_line=16000.0)
+            (cache_root / "index-cycle" / "NDX-cycles.json").write_text(json.dumps(ndx_cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "NDX-close.csv", [("2026-12-11", 19800.0), ("2026-12-18", 20000.0)])
+            _write_nhnl_report(monitor_dir / "monitor-nhnl-bottom-NDX-2026-12-18.md", code="NDX", verdict_heading="NEUTRAL — 宽度中性", universe=101)
+            ndx_snap = br.build_snapshot("NDX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+
+            md = br.render_markdown(snap, comparisons=[ndx_snap])
+            self.assertTrue(snap["nhnl"]["override_mismatch"])
+            self.assertEqual(snap["nhnl"]["script_state"], "P6")
+            self.assertEqual(snap["nhnl"]["reviewed_state"], "P0")
+            self.assertTrue(snap["nhnl"]["script_same_conclusion"])
+            self.assertEqual(snap["regime"]["prompt"], "未获宽度支持")
+            self.assertIn("两种状态结论相同", md)
+            self.assertIn("作废率约 30%", md)
+            self.assertIn("假设盈利不变", md)
+            self.assertIn("盈利周期股提示", md)
+            self.assertIn("转牛观察日：`2027-05-19`", md)
+            self.assertIn("NH-NL 非点位触发条件", md)
+            self.assertNotIn("置信度", md.replace("不输出置信度打分", ""))
+            # Ladder sorted strictly descending.
+            levels = [row["level"] for row in snap["ladder"]]
+            self.assertEqual(levels, sorted(levels, reverse=True))
+            # Mandatory sections present.
+            for heading in (
+                "## 适用范围",
+                "## 一分钟白话速读",
+                "## 阶段卡",
+                "## 三维读数卡",
+                "## 冲突解读",
+                "## 关键价位梯子",
+                "## 下次复查条件",
+                "## 多指数对照",
+                "## 免责声明",
+            ):
+                self.assertIn(heading, md)
+
+    def test_prev_week_reviewed_report_used_for_two_week_confirm(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed", start_date="2025-01-01", latest_date="2026-12-18")
+            (cache_root / "index-cycle" / "SOX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(
+                cache_root / "index-cycle" / "SOX-close.csv",
+                [("2025-01-01", 60.0), ("2026-12-04", 95.0), ("2026-12-11", 98.0), ("2026-12-18", 100.0)],
+            )
+            # Breadth CSV looks NEUTRAL both weeks, but human reviews override both weeks to P0.
+            _write_breadth_csv(
+                cache_root / "nhnl" / "nhnl_daily_SOX.csv",
+                [
+                    ("2026-10-09", 0.1, 2, 1),
+                    ("2026-10-16", 0.1, 2, 1),
+                    ("2026-10-23", 0.1, 2, 1),
+                    ("2026-10-30", 0.1, 2, 1),
+                    ("2026-11-06", 0.1, 2, 1),
+                    ("2026-11-13", 0.1, 2, 1),
+                    ("2026-11-20", 0.1, 2, 1),
+                    ("2026-11-27", 0.1, 2, 1),
+                    ("2026-12-04", 0.1, 2, 1),
+                    ("2026-12-11", 0.1, 2, 1),
+                    ("2026-12-18", 0.1, 2, 1),
+                ],
+            )
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-11.md",
+                code="SOX", analysis_date="2026-12-11", data_date="2026-12-11",
+                verdict_heading="NEUTRAL（名义）— 实质为 P0 宽度转熊预警",
+            )
+            _write_nhnl_report(
+                monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md",
+                code="SOX", analysis_date="2026-12-18", data_date="2026-12-18",
+                verdict_heading="NEUTRAL（名义）— 实质为 P0 宽度转熊预警",
+            )
+            snap = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            self.assertEqual(snap["regime"]["status"], "active")
+            self.assertEqual(snap["regime"]["prompt"], "内部转弱")
+            self.assertEqual(snap["regime"]["streak_weeks"], 2)
+
+    def test_write_appends_numeric_suffix_without_overwriting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache_root, monitor_dir = self._setup_workspace(root)
+            cj = _make_cycles_json("bull", "confirmed", latest_date="2026-12-18")
+            (cache_root / "index-cycle" / "NDX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "NDX-close.csv", [("2026-12-11", 99.0), ("2026-12-18", 100.0)])
+
+            _, first = br.run(["--code", "NDX", "--cache-root", str(cache_root), "--monitor-dir", str(monitor_dir), "--analysis-date", "2026-12-18", "--write"])
+            _, second = br.run(["--code", "NDX", "--cache-root", str(cache_root), "--monitor-dir", str(monitor_dir), "--analysis-date", "2026-12-18", "--write"])
+            self.assertEqual(first.name, "monitor-market-regime-NDX-2026-12-18.md")
+            self.assertEqual(second.name, "monitor-market-regime-NDX-2026-12-18(1).md")
+            self.assertTrue(first.exists() and second.exists())
+
+    def test_valuation_does_not_alter_prompt_or_action(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root, monitor_dir = self._setup_workspace(Path(tmp))
+            cj = _make_cycles_json("bull", "confirmed", latest_date="2026-12-18")
+            (cache_root / "index-cycle" / "NDX-cycles.json").write_text(json.dumps(cj), encoding="utf-8")
+            _write_close_csv(cache_root / "index-cycle" / "NDX-close.csv", [("2026-12-11", 99.0), ("2026-12-18", 100.0)])
+            _write_nhnl_report(monitor_dir / "monitor-nhnl-bottom-NDX-2026-12-18.md", code="NDX", verdict_heading="P5 — 宽度牛市确认", universe=101)
+
+            self._populate_pe_series(cache_root / "index-valuation" / "NDX-pe.csv", end_pe=10.0)
+            low_snap = br.build_snapshot("NDX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+            self._populate_pe_series(cache_root / "index-valuation" / "NDX-pe.csv", end_pe=99.0)
+            high_snap = br.build_snapshot("NDX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
+
+            self.assertEqual(low_snap["regime"], high_snap["regime"])
+            self.assertIsNone(low_snap["valuation"]["cyclical_note"])
+
+
+if __name__ == "__main__":
+    unittest.main()

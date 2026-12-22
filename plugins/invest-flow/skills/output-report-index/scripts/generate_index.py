@@ -66,6 +66,7 @@ CANONICAL_SKILL_IDS = (
     "monitor-ai-infrastructure",
     "monitor-index-valuation",
     "monitor-index-cycle",
+    "monitor-market-regime",
     "monitor-nhnl-bottom",
     "monitor-us-market",
     "monitor-gold",

@@ -51,14 +51,14 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 ```bash
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
   --preset sox \
-  --cache-dir output/cache/market-data/nhnl-sox-$(date +%Y%m%d) \
+  --cache-dir output/cache/market-data/nhnl \
   --format markdown
 ```
 
 - 需要至少 lookback+252 个交易日历史（默认 `--start 2021-01-01`，`--lookback 252`）。
 - 离线复现/回测用 `--prices-file`（宽表收盘 CSV）+ `--index-file`。
 - `--as-of` 可截断到历史日期做事后验证。
-- `--cache-dir` 必传：它写出的 `nhnl_daily_{CODE}.csv` 是第 5 步 HTML 速览页的图表数据源。
+- `--cache-dir` 固定传 `output/cache/market-data/nhnl`：它写出的 `output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv` 是第 5 步 HTML 速览页和 `monitor-market-regime` 的共用图表/宽度数据源。
 
 ### 3. 人工复核（脚本不替你判断的部分）
 
@@ -82,8 +82,8 @@ md 定稿后，每份报告各运行一次（默认输出到 md 同名 `.html`�
 
 ```bash
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py \
-  --report output/monitor/monitor-nhnl-bottom-SOX-{YYYY-MM-DD}.md \
-  --breadth output/cache/market-data/nhnl-sox-{YYYYMMDD}/nhnl_daily_SOX.csv
+  --report output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.md \
+  --breadth output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv
 ```
 
 - 页面自包含（内联 SVG 图表与样式，无外部资源），离线可开，自动跟随浅色/深色模式。
