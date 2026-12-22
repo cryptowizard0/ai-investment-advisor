@@ -19,7 +19,7 @@ description: "Read-only index market-regime synthesis (只适用于指数，不�
 6. **不改作废概率**：待确认反弹的结局概率直接引用 cycle 牛市报告。
 7. **不重算指标**：复用子 skill 函数、解析器与固定缓存。
 
-输出目录：`./output/monitor/`，文件名：`monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（已存在时追加 `(1)`、`(2)`，不覆盖）。
+输出目录：`./output/monitor/`，文件名：`monitor-market-regime-{CODE}-{YYYY-MM-DD}.md` 与 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`（已存在时追加 `(1)`、`(2)`，不覆盖）。
 
 ## Workflow
 
@@ -58,10 +58,20 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py 
 - 明确指定周状态：`--week-in-progress` 或 `--week-complete`（默认按日期自动判断）。
 - 输出结构化 JSON：`--format json`。
 
-### 第 3 步：核对与成稿
+### 第 3 步：核对成稿并生成 HTML 速览页
 
 - 模板见 `assets/report-template.md`，确保完整包含：0. 适用范围标注、1. 一分钟白话速读（3–5 条）、2. 阶段卡、3. 三维读数卡、4. 冲突解读（有提示 / 待观察 / 过滤说明时）、5. 关键价位梯子（含 `转牛观察日` 与梯子下方的 NH-NL 非点位触发条件）、6. 下次复查条件、7. 可选多指数对照、8. 免责声明。
-- 在 agent 会话中直接交付脚本生成的中文报告路径与核心摘要；如需补充人工复核背景，仅引用子报告既有事实，不修改周期状态、提示类别、动作或作废概率。
+- Markdown 成稿落盘后，运行离线 HTML 速览页渲染脚本（只读本地缓存，不联网，自动链接回 `.md` 与已存在的子报告）：
+
+```bash
+python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_html.py \
+  --report output/monitor/monitor-market-regime-SOX-2026-12-22.md
+```
+
+- `--report` 模式按报告头部隐藏标记 `<!-- regime-inputs: … -->`（无标记的旧报告退回 `行情数据截至`）钉住原报告的行情 / 宽度截止日重建快照，缓存后续更新也不会让 HTML 与所链 `.md` 结论错位；显式传入的 `--as-of` 等参数优先。
+- 也支持直接传 `--code SOX` 或 `--snapshot-json <path>`；此时自动链接同日、同行情截止日的 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（取最新修订版）。缺数据时显示「无数据」占位，且不挂该维度的子报告链接；子报告链接只取分析日及之前的文件。
+- HTML 只覆盖单一指数：「冲突解读」并入规则矩阵下方（解释当前格），「下次复查条件」并入价位梯子旁；多指数对照只在 Markdown（`build_regime.py --compare`）中输出。
+- 在 agent 会话中交付生成的中文 Markdown 报告与 HTML 速览页路径及核心摘要；如需补充人工复核背景，仅引用子报告既有事实，不修改周期状态、提示类别、动作或作废概率。
 
 ### 第 4 步：验收检查
 
@@ -71,7 +81,7 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py 
 - [ ] 待确认反弹的结局概率直接引用 cycle 报告，未被宽度修正。
 - [ ] nhnl 与 cycle 不在同一周时标「过期」且未判冲突；脚本与复核状态不一致时两者都列出并按复核判断。
 - [ ] 估值仅展示 10 年分位与失真提示（盈利周期股固定提醒），未影响结论或动作。
-- [ ] 报告已写入 `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（未覆盖旧文件）。
+- [ ] 已写入 `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md` 与 `.html`（未覆盖旧文件，HTML 自包含且链接可打开）。
 
 ## Output Requirements
 
@@ -85,4 +95,5 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py 
 - `assets/report-template.md`：第一期 Markdown 报告模板。
 - `references/regime-rules.md`：七条原则、27 种冲突矩阵、6 条细则、价位梯子与历史回放依据/局限。
 - `scripts/build_regime.py`：只读汇总脚本（适用范围校验、日期对齐、冲突规则、价位梯子、Markdown/JSON 输出）。
+- `scripts/render_regime_html.py`：离线单文件 HTML 速览页渲染器（状态横幅、代表范围徽标、三维读数卡、价格主图、宽度副图、估值副图、27 格冲突矩阵（含当前格冲突解读）、价位梯子（含 NH-NL 非点位触发与下次复查条件）、白话速读，链接回 md 与子报告；快照参数与 `build_regime.py` 共用同一套 CLI 定义）。
 - `scripts/replay_regime.py`：历史回放脚本（复用 `calculate_cycles.detect()` 与 `build_nhnl.classify()` 复现统计）。

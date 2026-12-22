@@ -2,6 +2,9 @@
 
 > **分析日期：{ANALYSIS_DATE}；行情数据截至：{CYCLE_DATA_DATE}。**
 
+<!-- regime-inputs: {"analysis_date": …, "as_of": …, "latest_trading_day": …, "nhnl_as_of": …, "week_in_progress": …} -->
+<!-- 上一行由 build_regime.py 自动写入，HTML 速览页据此复现截止日；不要手改或删除。 -->
+
 ## 适用范围
 
 - 标的：{INDEX_NAME}（标准代码 `{CODE}`），类型：{INDEX_TYPE}，名义成分数：{NOMINAL_CONSTITUENTS} 只。

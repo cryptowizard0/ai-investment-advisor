@@ -106,6 +106,7 @@ REASON_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 CYCLE_DATA_DATE_RE = re.compile(r"数据截至[：:]?\s*(\d{4}-\d{2}-\d{2})")
 CYCLE_ANALYSIS_DATE_RE = re.compile(r"分析日期[：:]\s*(\d{4}-\d{2}-\d{2})")
 CYCLE_TABLE_RE = re.compile(r"<!--\s*cycle-table:start\s*-->(.*?)<!--\s*cycle-table:end\s*-->", re.S)
+REPORT_INPUTS_RE = re.compile(r"<!--\s*regime-inputs:\s*(\{.*?\})\s*-->")
 
 
 class ScopeError(ValueError):
@@ -503,6 +504,12 @@ def same_iso_week(left: date, right: date) -> bool:
 
 def monday_of_week(day: date) -> date:
     return day - timedelta(days=day.weekday())
+
+
+def breadth_week_cutoff(cycle_date: date, cap: date | None = None) -> date:
+    """Latest breadth date usable alongside ``cycle_date``: its ISO-week Friday, capped by ``cap``."""
+    friday = friday_of_week(cycle_date)
+    return min(friday, cap) if cap is not None else friday
 
 
 def friday_of_week(day: date) -> date:
@@ -1126,9 +1133,13 @@ def _load_nhnl(
     analysis_date: date,
     as_of: date | None,
     week_in_progress_override: bool | None,
+    nhnl_as_of: date | None = None,
 ) -> dict[str, Any]:
     # Allow same-ISO-week breadth data up to Friday (respecting --as-of when given).
-    nhnl_cutoff = min(friday_of_week(cycle_date), as_of) if as_of is not None else friday_of_week(cycle_date)
+    # ``nhnl_as_of`` pins the breadth cutoff separately from the price cutoff so a
+    # finished report can be replayed exactly after the caches have moved on.
+    breadth_cap = nhnl_as_of if nhnl_as_of is not None else as_of
+    nhnl_cutoff = breadth_week_cutoff(cycle_date, breadth_cap)
     csv_path = nhnl_csv_path or (cache_root / "nhnl" / f"nhnl_daily_{code}.csv")
     daily: pd.DataFrame | None = None
     if csv_path.exists():
@@ -1434,6 +1445,7 @@ def build_snapshot(
     prev_nhnl_report: Path | None = None,
     valuation_file: Path | None = None,
     week_in_progress: bool | None = None,
+    nhnl_as_of: date | None = None,
 ) -> dict[str, Any]:
     """Build a complete structured regime snapshot for one registered index."""
     registry = load_registry(registry_path)
@@ -1471,6 +1483,7 @@ def build_snapshot(
         analysis_date=today,
         as_of=as_of,
         week_in_progress_override=week_in_progress,
+        nhnl_as_of=nhnl_as_of,
     )
 
     val_info = _load_valuation(
@@ -1532,7 +1545,9 @@ def build_snapshot(
             "state": cycle_info["cycle_state"],
             "label": cycle_info["cycle_label"],
             "data_date": cycle_date.isoformat(),
+            "expected_latest": expected_latest.isoformat(),
             "source": cycle_info["source"],
+            "close_source": cycle_info["close_source"],
             "freshness": cycle_info["freshness"],
             "freshness_note": cycle_info["freshness_note"],
             "current": cycle_info["current"],
@@ -1575,6 +1590,7 @@ def build_snapshot(
             "window_label": val_info["window_label"],
             "window_start": val_info.get("window_start"),
             "observations": val_info.get("observations"),
+            "quantiles": val_info["quantiles"],
             "cyclical_earnings": val_info["cyclical_earnings"],
             "cyclical_note": val_info["cyclical_note"],
             "display_only_note": VALUATION_DISPLAY_ONLY_NOTE,
@@ -1590,7 +1606,7 @@ def build_snapshot(
 # --------------------------------------------------------------------------
 
 
-def _short_cycle_cell(snap: dict[str, Any]) -> str:
+def short_cycle_cell(snap: dict[str, Any]) -> str:
     cur = snap["cycle"]["current"]
     label = snap["cycle"]["label"]
     if snap["cycle"]["state"] == "pending":
@@ -1661,6 +1677,8 @@ def _render_scope(snap: dict[str, Any]) -> list[str]:
         "",
         f"> **分析日期：{snap['analysis_date']}；行情数据截至：{snap['cycle']['data_date']}。**",
         "",
+        f"<!-- regime-inputs: {json.dumps(report_inputs(snap), ensure_ascii=False)} -->",
+        "",
         "## 适用范围",
         "",
         f"- 标的：{idx['name']}（标准代码 `{idx['code']}`），类型：{idx['type']}，名义成分数：{idx['nominal_constituents']} 只。",
@@ -1672,7 +1690,32 @@ def _render_scope(snap: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _render_plain_summary(snap: dict[str, Any]) -> list[str]:
+def report_inputs(snap: dict[str, Any]) -> dict[str, Any]:
+    """Effective cutoffs behind a snapshot, embedded in the Markdown so the HTML can replay it exactly."""
+    nhnl = snap["nhnl"]
+    return {
+        "analysis_date": snap["analysis_date"],
+        "as_of": snap["cycle"]["data_date"],
+        "latest_trading_day": snap["cycle"].get("expected_latest"),
+        "nhnl_as_of": nhnl["data_date"] if nhnl["available"] else None,
+        "week_in_progress": nhnl["week_in_progress"] if nhnl["available"] else None,
+    }
+
+
+def read_report_inputs(text: str) -> dict[str, Any] | None:
+    """Parse the ``regime-inputs`` marker written by :func:`report_inputs`; None when absent or invalid."""
+    match = REPORT_INPUTS_RE.search(text)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def plain_summary_items(snap: dict[str, Any]) -> list[str]:
+    """The 4 one-minute takeaways as Markdown list-item bodies (no numbering)."""
     cyc, nhnl, val, reg = snap["cycle"], snap["nhnl"], snap["valuation"], snap["regime"]
     latest_close = float(cyc["current"]["latest_close"])
     p_head = _prompt_headline(reg)
@@ -1695,22 +1738,24 @@ def _render_plain_summary(snap: dict[str, Any]) -> list[str]:
     if val["available"]:
         pct_text = f"{val['percentile']:.1f}%" if val["percentile"] is not None else "样本不足"
         val_line = (
-            f"4. **估值 TTM P/E {val['latest_pe']:.1f} 倍（{val['window_label']}分位 {pct_text}）。** "
+            f"**估值 TTM P/E {val['latest_pe']:.1f} 倍（{val['window_label']}分位 {pct_text}）。** "
             "仅展示，不改变结论或动作。"
             + (f" {val['cyclical_note']}" if val["cyclical_note"] else "")
         )
     else:
-        val_line = "4. **估值暂无缓存数据。** 估值仅展示，不影响结论或动作。"
+        val_line = "**估值暂无缓存数据。** 估值仅展示，不影响结论或动作。"
 
     return [
-        "",
-        "## 一分钟白话速读",
-        "",
-        f"1. **周期定性：{reg['cycle_label']}。** 最新收盘 {latest_close:,.2f}（{cyc['data_date']}），完全以 `monitor-index-cycle` 判定为准，不被宽度或估值改写。",
-        f"2. **宽度提示：{p_head}。** {b_summary}",
-        f"3. **按规矩：{reg['action']}。** {action_detail}",
+        f"**周期定性：{reg['cycle_label']}。** 最新收盘 {latest_close:,.2f}（{cyc['data_date']}），完全以 `monitor-index-cycle` 判定为准，不被宽度或估值改写。",
+        f"**宽度提示：{p_head}。** {b_summary}",
+        f"**按规矩：{reg['action']}。** {action_detail}",
         val_line,
     ]
+
+
+def _render_plain_summary(snap: dict[str, Any]) -> list[str]:
+    items = plain_summary_items(snap)
+    return ["", "## 一分钟白话速读", "", *(f"{i}. {item}" for i, item in enumerate(items, 1))]
 
 
 def _render_stage_card(snap: dict[str, Any]) -> list[str]:
@@ -1790,7 +1835,7 @@ def _render_reading_card(snap: dict[str, Any]) -> list[str]:
         "",
         "| 维度 | 结论 / 读数 | 来源文件 | 数据日期 | 新鲜度 |",
         "|---|---|---|---|---|",
-        f"| 周期（`monitor-index-cycle`） | {_short_cycle_cell(snap)} | `{cyc['source']}` | {cyc['data_date']} | {cyc_fresh} |",
+        f"| 周期（`monitor-index-cycle`） | {short_cycle_cell(snap)} | `{cyc['source']}` | {cyc['data_date']} | {cyc_fresh} |",
         f"| 宽度（`monitor-nhnl-bottom`） | {nhnl_val} | `{nhnl['source']}` | {nhnl_date} | {nhnl_fresh} |",
         f"| 估值（`monitor-index-valuation` 共用缓存） | {val_cell} | `{val['source']}` | {val_date} | {val_fresh} |",
         "",
@@ -1803,7 +1848,8 @@ def _render_reading_card(snap: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _render_conflict_section(snap: dict[str, Any]) -> list[str]:
+def conflict_items(snap: dict[str, Any]) -> list[str]:
+    """Conflict-interpretation bullets (Markdown bodies); empty when there is nothing to explain."""
     nhnl, reg = snap["nhnl"], snap["regime"]
     if not (
         reg["prompt"]
@@ -1813,11 +1859,11 @@ def _render_conflict_section(snap: dict[str, Any]) -> list[str]:
         or reg["week_in_progress"]
     ):
         return []
-    lines = ["", "## 冲突解读", ""]
+    lines: list[str] = []
     if not reg["conflict_evaluated"]:
-        lines.append(f"- 未判冲突：{nhnl['skip_reason']}。")
+        lines.append(f"未判冲突：{nhnl['skip_reason']}。")
         return lines
-    lines.append(f"- 规则格：`{reg['cycle_label']}` × `{nhnl['reviewed_state']}` → 关系「{reg['relation']}」。")
+    lines.append(f"规则格：`{reg['cycle_label']}` × `{nhnl['reviewed_state']}` → 关系「{reg['relation']}」。")
     if nhnl["override_mismatch"]:
         comp = (
             "两种状态结论相同。"
@@ -1825,19 +1871,26 @@ def _render_conflict_section(snap: dict[str, Any]) -> list[str]:
             else f"脚本状态对应提示为「{nhnl['script_prompt'] or '无信号'}」，以人工复核结果为准。"
         )
         lines.append(
-            f"- 状态差异：脚本机械判定 `{nhnl['script_state']}`，人工复核为 `{nhnl['reviewed_state']}`；"
+            f"状态差异：脚本机械判定 `{nhnl['script_state']}`，人工复核为 `{nhnl['reviewed_state']}`；"
             f"已按人工复核状态判断。{comp}"
         )
     if reg["filter_note"]:
-        lines.append(f"- 过滤说明：{reg['filter_note']}")
+        lines.append(f"过滤说明：{reg['filter_note']}")
     if reg["prompt"]:
         streak_note = f"（已完成连续 {reg['streak_weeks']} 个完整周确认）" if reg["requires_two_weeks"] else "（当周生效）"
-        lines.append(f"- 提示与动作：**{reg['prompt']}**{streak_note} → **{reg['action']}**；裁决线：**{reg['decision_line']}**。")
+        lines.append(f"提示与动作：**{reg['prompt']}**{streak_note} → **{reg['action']}**；裁决线：**{reg['decision_line']}**。")
     if reg["unverified_note"]:
-        lines.append(f"- 样本提醒：{reg['unverified_note']}")
+        lines.append(f"样本提醒：{reg['unverified_note']}")
     if reg["week_in_progress_note"]:
-        lines.append(f"- 进行中周：{reg['week_in_progress_note']}")
+        lines.append(f"进行中周：{reg['week_in_progress_note']}")
     return lines
+
+
+def _render_conflict_section(snap: dict[str, Any]) -> list[str]:
+    items = conflict_items(snap)
+    if not items:
+        return []
+    return ["", "## 冲突解读", "", *(f"- {item}" for item in items)]
 
 
 def _render_price_ladder(snap: dict[str, Any]) -> list[str]:
@@ -1864,26 +1917,31 @@ def _render_price_ladder(snap: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _render_next_review(snap: dict[str, Any]) -> list[str]:
+def next_review_items(snap: dict[str, Any]) -> list[str]:
+    """Next-review checklist bullets (Markdown bodies)."""
     cyc, nhnl, reg = snap["cycle"], snap["nhnl"], snap["regime"]
     cur = cyc["current"]
-    lines = ["", "## 下次复查条件", ""]
+    lines: list[str] = []
     if cyc["state"] == "pending":
         lines.append(
-            f"- 价格收盘跌破作废线 {float(cur['void_line']):,.2f}、突破转牛线 {float(cur['settle_line']):,.2f}，"
+            f"价格收盘跌破作废线 {float(cur['void_line']):,.2f}、突破转牛线 {float(cur['settle_line']):,.2f}，"
             f"或到达转牛观察日 `{cur['settle_date']}` 后再创新高。"
         )
     else:
         label = "熊市确认线" if cyc["state"] == "bull" else "牛市确认线"
-        lines.append(f"- 价格收盘触及{label} {float(cur['reverse_line']):,.2f}。")
+        lines.append(f"价格收盘触及{label} {float(cur['reverse_line']):,.2f}。")
     if reg["status"] == "watch":
-        lines.append("- 本周收盘后重跑宽度，核对是否完成连续 2 个完整周确认。")
+        lines.append("本周收盘后重跑宽度，核对是否完成连续 2 个完整周确认。")
     if cyc["freshness"] != "最新":
-        lines.append("- `monitor-index-cycle` 数据过期，重跑更新后重新汇总。")
+        lines.append("`monitor-index-cycle` 数据过期，重跑更新后重新汇总。")
     if nhnl["freshness"] != "最新":
-        lines.append("- `monitor-nhnl-bottom` 数据过期或缺失，补齐同周宽度报告后重新汇总。")
-    lines.append("- 每月或估值显著变动时刷新 `output/cache/market-data/index-valuation/`。")
+        lines.append("`monitor-nhnl-bottom` 数据过期或缺失，补齐同周宽度报告后重新汇总。")
+    lines.append("每月或估值显著变动时刷新 `output/cache/market-data/index-valuation/`。")
     return lines
+
+
+def _render_next_review(snap: dict[str, Any]) -> list[str]:
+    return ["", "## 下次复查条件", "", *(f"- {item}" for item in next_review_items(snap))]
 
 
 def _render_comparisons(snap: dict[str, Any], comparisons: list[dict[str, Any]] | None) -> list[str]:
@@ -1902,7 +1960,7 @@ def _render_comparisons(snap: dict[str, Any], comparisons: list[dict[str, Any]] 
         if i_idx["type"] in ("板块", "行业") and i_idx.get("scope_note"):
             name = f"{name}（{i_idx['scope_note'].split('，')[0]}）"
         lines.append(
-            f"| {name} | {_short_cycle_cell(item)} | {_short_breadth_cell(item['nhnl'])} "
+            f"| {name} | {short_cycle_cell(item)} | {_short_breadth_cell(item['nhnl'])} "
             f"| {_short_prompt_cell(item)} | {_short_action_cell(item)} |"
         )
     return lines
@@ -1933,13 +1991,13 @@ def render_markdown(snap: dict[str, Any], comparisons: list[dict[str, Any]] | No
 # --------------------------------------------------------------------------
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--code", required=True, help="index code or registered alias (e.g. SOX, NDX, STAR50)")
-    parser.add_argument("--compare", action="append", default=[], help="extra index code(s) for Section 7 table")
+def add_snapshot_arguments(parser: argparse.ArgumentParser) -> None:
+    """Register the build_snapshot() inputs shared by build_regime.py and render_regime_html.py.
+
+    ``--code`` and ``--monitor-dir`` are left to each caller (required vs. inferred).
+    """
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY_PATH)
     parser.add_argument("--cache-root", type=Path, default=DEFAULT_CACHE_ROOT)
-    parser.add_argument("--monitor-dir", type=Path, default=DEFAULT_MONITOR_DIR)
     parser.add_argument("--analysis-date", type=cc.parse_date)
     parser.add_argument("--as-of", type=cc.parse_date)
     parser.add_argument("--latest-trading-day", type=cc.parse_date)
@@ -1953,6 +2011,38 @@ def build_parser() -> argparse.ArgumentParser:
     week_group = parser.add_mutually_exclusive_group()
     week_group.add_argument("--week-in-progress", action="store_true")
     week_group.add_argument("--week-complete", action="store_true")
+
+
+def week_override_from_args(args: argparse.Namespace) -> bool | None:
+    return True if args.week_in_progress else (False if args.week_complete else None)
+
+
+def snapshot_kwargs(args: argparse.Namespace, monitor_dir: Path) -> dict[str, Any]:
+    """build_snapshot() keyword arguments from a parser populated by :func:`add_snapshot_arguments`."""
+    return {
+        "cache_root": args.cache_root,
+        "monitor_dir": monitor_dir,
+        "registry_path": args.registry,
+        "analysis_date": args.analysis_date,
+        "as_of": args.as_of,
+        "latest_trading_day": args.latest_trading_day,
+        "cycles_json": args.cycles_json,
+        "close_file": args.close_file,
+        "cycle_bull_report": args.cycle_bull_report,
+        "nhnl_csv": args.nhnl_csv,
+        "nhnl_report": args.nhnl_report,
+        "prev_nhnl_report": args.prev_nhnl_report,
+        "valuation_file": args.valuation_file,
+        "week_in_progress": week_override_from_args(args),
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--code", required=True, help="index code or registered alias (e.g. SOX, NDX, STAR50)")
+    parser.add_argument("--compare", action="append", default=[], help="extra index code(s) for Section 7 table")
+    parser.add_argument("--monitor-dir", type=Path, default=DEFAULT_MONITOR_DIR)
+    add_snapshot_arguments(parser)
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     parser.add_argument("--output", type=Path, help="explicit output file path (non-overwriting)")
     parser.add_argument("--write", action="store_true", help="write Markdown report to output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md")
@@ -1963,25 +2053,9 @@ def run(argv: list[str] | None = None) -> tuple[str, Path | None]:
     args = build_parser().parse_args(argv)
     if args.write and args.format == "json" and not args.output:
         raise ValueError("--write 仅支持输出约定路径的 Markdown 报告；如需保存 JSON 请显式传 --output <path>。")
-    week_override: bool | None = True if args.week_in_progress else (False if args.week_complete else None)
+    week_override = week_override_from_args(args)
 
-    snap = build_snapshot(
-        args.code,
-        cache_root=args.cache_root,
-        monitor_dir=args.monitor_dir,
-        registry_path=args.registry,
-        analysis_date=args.analysis_date,
-        as_of=args.as_of,
-        latest_trading_day=args.latest_trading_day,
-        cycles_json=args.cycles_json,
-        close_file=args.close_file,
-        cycle_bull_report=args.cycle_bull_report,
-        nhnl_csv=args.nhnl_csv,
-        nhnl_report=args.nhnl_report,
-        prev_nhnl_report=args.prev_nhnl_report,
-        valuation_file=args.valuation_file,
-        week_in_progress=week_override,
-    )
+    snap = build_snapshot(args.code, **snapshot_kwargs(args, args.monitor_dir))
     comparisons = [
         build_snapshot(
             cmp_code,

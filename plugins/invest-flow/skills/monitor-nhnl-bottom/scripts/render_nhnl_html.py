@@ -110,7 +110,7 @@ def _first_sentence(text: str) -> str:
     return head + sep
 
 
-def _takeaway(item: str) -> tuple[str, str]:
+def split_takeaway(item: str) -> tuple[str, str]:
     """Headline + detail; a short bold label ('**红绿灯**：...') absorbs the
     first sentence so the headline is always a conclusion, not a topic."""
     head, detail = _split_headline(item)
@@ -119,6 +119,12 @@ def _takeaway(item: str) -> tuple[str, str]:
         first = _first_sentence(detail)
         head, detail = f"{head}：{first}", detail[len(first):].strip()
     return head, detail
+
+
+def section_items(text: str, *keys: str) -> list[str]:
+    """List items under the first '## ' heading containing any of ``keys`` (empty if absent)."""
+    found = _find_section(_sections(text), *keys)
+    return _list_items(found[1]) if found else []
 
 
 def parse_report(text: str) -> dict:
@@ -137,7 +143,7 @@ def parse_report(text: str) -> dict:
     takeaways_sec = _find_section(sections, "白话速读")
     if not takeaways_sec:
         raise ValueError("报告缺少『一分钟白话速读』小节，无法生成结论")
-    takeaways = [_takeaway(item) for item in _list_items(takeaways_sec[1])]
+    takeaways = [split_takeaway(item) for item in _list_items(takeaways_sec[1])]
     if not takeaways:
         raise ValueError("『一分钟白话速读』小节没有编号或列表条目")
 
@@ -240,6 +246,8 @@ def icon(name: str, size: int = 18) -> str:
         "arrow-down": '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="6,13 12,19 18,13"/>',
         "shield": '<path d="M12 3 L20 6 V12 C20 16.5 16.5 20 12 21 C7.5 20 4 16.5 4 12 V6 Z"/>',
         "flag": '<line x1="5" y1="21" x2="5" y2="4"/><path d="M5 4 H18 L15 8.5 L18 13 H5"/>',
+        "check": '<circle cx="12" cy="12" r="9"/><polyline points="8.5,12.5 11,15 16,9.5"/>',
+        "chart": '<polyline points="4,18 9,12 13,15 20,7"/><line x1="4" y1="20" x2="20" y2="20"/>',
     }
     return (f'<svg class="icon" width="{size}" height="{size}" viewBox="0 0 24 24" '
             f'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
