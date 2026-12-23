@@ -69,6 +69,7 @@ CANONICAL_SKILL_IDS = (
     "monitor-market-regime",
     "monitor-nhnl-bottom",
     "monitor-us-market",
+    "monitor-gpu-rental",
     "monitor-gold",
     "research-institutional",
     "research-fundamentals",

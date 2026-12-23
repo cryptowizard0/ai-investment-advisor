@@ -220,6 +220,10 @@ class GenerateIndexTests(unittest.TestCase):
                 generator.infer_report_skill("monitor-market-regime-SOX-2026-12-22"),
                 "monitor-market-regime",
             )
+            self.assertEqual(
+                generator.infer_report_skill("monitor-gpu-rental-2026-12-23(1)"),
+                "monitor-gpu-rental",
+            )
 
     def test_ignores_markdown_symlinks_that_escape_output_directory(self) -> None:
         generator = load_generator_module()

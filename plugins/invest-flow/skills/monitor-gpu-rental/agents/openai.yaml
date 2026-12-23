@@ -1,0 +1,4 @@
+interface:
+  display_name: "GPU Rental Monitor"
+  short_description: "Weekly GPU rental price check across two indices, with a plain-language HTML page"
+  default_prompt: "Use $monitor-gpu-rental to update this week's GPU rental price report."
