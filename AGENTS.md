@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This repository is an AI-driven investment analysis system packaged as a repo-local plugin compatible with both Codex and Claude Code. The canonical runtime surface is `plugins/invest-flow/`, which contains the plugin manifests, assets, and all investment skills. The skills directory is shared by both platforms; only the manifest/marketplace wrappers differ.
+This repository is an AI-driven investment analysis system packaged as a plugin distributed via GitHub remote Marketplace (`cryptowizard0/ai-investment-advisor`, marketplace name `investflow`), compatible with Claude Code, Codex, and other agents via `skills.sh`. The canonical runtime surface is `plugins/invest-flow/`, which contains the plugin manifests, assets, and all investment skills. The skills directory is shared by all platforms; only the manifest/marketplace wrappers differ.
 
 **Project Language**: Documentation and investment reports are primarily in Chinese (中文). Code comments are in English. Financial terms remain in English (RSI, MACD, P/E, OBV, etc.).
 
@@ -24,11 +24,13 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 ├── AGENTS.md
 ├── CLAUDE.md            # imports AGENTS.md for Claude Code
 ├── README.md
+├── README.zh-CN.md
+├── install.sh           # lightweight Bash 3.2+ plugin installer/updater (Claude/Codex/skills.sh)
 ├── .agents/
 │   └── plugins/
-│       └── marketplace.json        # Codex local marketplace
+│       └── marketplace.json        # Codex marketplace (investflow)
 ├── .claude-plugin/
-│   └── marketplace.json            # Claude Code local marketplace
+│   └── marketplace.json            # Claude Code marketplace (investflow)
 ├── plugins/
 │   └── invest-flow/
 │       ├── .codex-plugin/plugin.json    # Codex manifest
@@ -80,10 +82,11 @@ This repository is an AI-driven investment analysis system packaged as a repo-lo
 
 ## Key Files
 
+- `install.sh` - lightweight Bash 3.2+ plugin installer/updater (`install|update|check|uninstall` for Claude Code, Codex, and `skills.sh`; supports `--migrate`, `--dry-run`, `--yes`, and in-repo/standalone dual mode without touching `.venv` or `.env`)
 - `plugins/invest-flow/.codex-plugin/plugin.json` - Codex plugin manifest
 - `plugins/invest-flow/.claude-plugin/plugin.json` - Claude Code plugin manifest
-- `.agents/plugins/marketplace.json` - repo-local Codex marketplace entry
-- `.claude-plugin/marketplace.json` - repo-local Claude Code marketplace entry
+- `.agents/plugins/marketplace.json` - Codex marketplace entry (`investflow`)
+- `.claude-plugin/marketplace.json` - Claude Code marketplace entry (`investflow`)
 - `CLAUDE.md` - Claude Code memory entry that imports this file via `@AGENTS.md`
 - `plugins/invest-flow/skills/research-stock/scripts/orchestrator.py` - multi-agent orchestration entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.py` - market data router entrypoint
@@ -121,6 +124,7 @@ python plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.p
 # Run helper script tests
 python -m unittest \
   plugins/invest-flow/tests/test_package_contracts.py \
+  plugins/invest-flow/tests/test_install_script.py \
   plugins/invest-flow/skills/research-stock/scripts/tests/test_investflow_pipeline.py \
   plugins/invest-flow/skills/monitor-us-market/scripts/tests/test_create_report.py \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_valuation.py \
@@ -184,6 +188,11 @@ python plugins/invest-flow/skills/output-report-index/scripts/generate_index.py
 
 # Serve output reports with UTF-8 Markdown/HTML headers
 python plugins/invest-flow/skills/output-report-index/scripts/serve_reports.py --port 8000
+
+# Preview or run the lightweight plugin installer/updater (Bash 3.2+, no .venv changes)
+./install.sh --dry-run
+./install.sh check
+./install.sh update --yes
 
 # Run the local FastAPI + React report reader
 ./web/run.sh

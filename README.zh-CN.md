@@ -2,7 +2,7 @@
 
 [英文版本](README.md)
 
-InvestFlow 是一个仓库内置的投资研究插件，同时兼容 Codex 和 Claude Code。它把市场扫描、产业链研究、个股分析、财报解读、反身性分析和市场数据路由封装成可复用的技能。
+InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investment-advisor`）分发的投资研究插件，原生兼容 Claude Code 和 Codex（支持客户端自动更新），并通过 `skills.sh` 覆盖其他通用 Agent。它把市场扫描、产业链研究、个股分析、财报解读、反身性分析和市场数据路由封装成可复用的技能。
 
 它的旗舰工作流是 **chain-alpha 产业链选股**——从一个大主题出发，经"产业链 → 可投公司"漏斗筛选，并持续跟踪营收兑现。详见下方「首推工作流：chain-alpha 产业链选股」。
 
@@ -20,21 +20,148 @@ InvestFlow 是一个仓库内置的投资研究插件，同时兼容 Codex 和 C
 
 ## 快速上手
 
-### Codex
+> **互斥提示（二选一）**：在同一个 Agent 中，**原生插件市场订阅**与 **`skills.sh` 安装**请只选一种，不要同时安装，否则每个技能会出现两份重复入口。
 
-1. 在 Codex 中打开这个仓库。
-2. 重新加载 Codex，让它读取 `.agents/plugins/marketplace.json`。
-3. 在本地插件市场安装 `InvestFlow`。
-4. 在 Codex 对话中直接调用技能。
+### 方式一：直接运行原生命令（推荐，托管自动更新）
 
-### Claude Code
+通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investment-advisor`）安装后，上游发布新版本（递增 `plugin.json` / `marketplace.json` 中的 `version`）时客户端即可自动更新。
 
-1. 在本仓库目录启动 `claude`。
-2. 添加本地插件市场：`/plugin marketplace add .`
-3. 安装插件：`/plugin install invest-flow@investflow-local`
-4. 在对话中直接调用技能，或用 `/invest-flow:技能名` 显式触发。
+> **Windows 用户说明**：Windows 原生环境建议直接使用本方式的原生 CLI 命令（PowerShell / 终端均可）；如需使用 `./install.sh`，请在 WSL 或 Git Bash 中运行。
 
-示例（两个平台通用）：
+<details open>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+# 添加 GitHub 远程插件市场并安装（默认 --scope local 不污染 git 跟踪文件）
+claude plugin marketplace add cryptowizard0/ai-investment-advisor
+claude plugin install invest-flow@investflow --scope local
+
+# 可选：全局安装（跨所有目录可用）
+# claude plugin install invest-flow@investflow --scope user
+
+# 手动立即刷新到最新版本
+claude plugin marketplace update investflow && claude plugin update invest-flow@investflow --scope local
+```
+
+安装或更新后请重启/重载 Claude Code。对话中可直接自然语言调用，或用 `/invest-flow:技能名` 显式触发。
+
+</details>
+
+<details>
+<summary><strong>Codex</strong></summary>
+
+```bash
+# 添加 GitHub 远程插件市场并安装
+codex plugin marketplace add cryptowizard0/ai-investment-advisor
+codex plugin add invest-flow@investflow
+
+# 手动立即刷新到最新版本
+codex plugin marketplace upgrade investflow && codex plugin add invest-flow@investflow
+```
+
+如 Codex 已打开请重载生效。若使用较旧版本 Codex CLI（尚不支持 `codex plugin marketplace` 子命令），请在 Codex TUI 中输入 `/plugins` 添加 `cryptowizard0/ai-investment-advisor` 并安装 `invest-flow@investflow`。
+
+</details>
+
+<details>
+<summary><strong>其他所有通用 Agent（via <code>skills.sh</code>：Cursor、Windsurf、OpenCode、Copilot、Gemini CLI、Amp、Devin、Pi 等）</strong></summary>
+
+`npx skills@latest` 会自动发现 `plugins/invest-flow/skills/` 下的全部 22 个技能，无需额外路径参数：
+
+```bash
+# 交互选择目标 Agent
+npx -y skills@latest add cryptowizard0/ai-investment-advisor
+
+# 或指定具体 Agent
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
+
+# 更新已安装技能（若上游新增了 skill，需再执行一次 add）
+npx -y skills@latest update
+```
+
+</details>
+
+### 方式二：一键脚本安装与更新（macOS / Linux / WSL / Git Bash）
+
+仓库根目录提供极简纯 Bash 脚本 `./install.sh`（兼容 macOS 默认 Bash 3.2+），封装原生插件（`claude` / `codex`）与 `skills.sh`（`--target other`）的安装/更新/检查/卸载，支持在仓库内或脱离仓库独立运行，且**不触碰 Python `.venv` 和 `.env`**。
+
+```bash
+# 自动探测本机 Claude Code / Codex，注册远程市场并安装
+./install.sh
+
+# 预览将执行的命令（零副作用）
+./install.sh --dry-run
+
+# 指定目标客户端与作用域
+./install.sh --target claude --scope user
+./install.sh --target codex
+./install.sh --target other --agent cursor
+
+# 检查本机已安装版本与远端最新版本（断网优雅降级）
+./install.sh check
+
+# 刷新远程市场并立即更新插件
+./install.sh update
+
+# 从旧版 repo-local（investflow-local）迁移到 GitHub 远程源（investflow）
+./install.sh install --migrate
+
+# 卸载插件
+./install.sh uninstall --target claude --scope local
+```
+
+### 方式三：交给 Agent 自动安装 / 更新（复制提示词）
+
+**一键安装 Prompt（直接发给你的 Agent）：**
+
+```text
+请帮我安装 `cryptowizard0/ai-investment-advisor` 的 InvestFlow 插件：
+- 如果当前目录已经 clone 了本仓库（存在 `./install.sh`），请先运行 `./install.sh --dry-run` 预览，再运行 `./install.sh --yes` 和 `./install.sh check`，最后向我汇报 Summary 结果。如果检测到旧版 `investflow-local` 本地源并输出 `MANUAL_ACTION`，请先向我确认后再执行 `./install.sh install --migrate --yes`。
+- 如果当前尚未 clone 仓库，请不要执行 `curl | bash`，直接按我当前客户端执行原生安装命令：
+  - Claude Code：`claude plugin marketplace add cryptowizard0/ai-investment-advisor` 后执行 `claude plugin install invest-flow@investflow --scope local`（若我希望全局生效则改为 `--scope user`）
+  - Codex：`codex plugin marketplace add cryptowizard0/ai-investment-advisor` 后执行 `codex plugin add invest-flow@investflow`
+  - 其他 Agent：`npx -y skills@latest add cryptowizard0/ai-investment-advisor`
+不要创建 `.venv`、不要运行 `pip install`、不要修改 `.env`。完成后告知我是否需要重启/重载客户端。
+```
+
+**一键更新 Prompt（直接发给你的 Agent）：**
+
+```text
+请帮我将已安装的 InvestFlow 插件（`invest-flow@investflow`，来源 `cryptowizard0/ai-investment-advisor`）更新到最新版本：
+- 如果当前目录存在 `./install.sh`，请先执行 `./install.sh update --dry-run`，再执行 `./install.sh update --yes` 与 `./install.sh check`，并向我汇报更新前后版本号及 Summary。若提示旧版 `investflow-local` 需迁移（`MANUAL_ACTION`），请先向我确认后再加 `--migrate`。
+- 如果当前不在仓库目录，请不要执行 `curl | bash`，直接运行对应客户端的原生更新命令：
+  - Claude Code：`claude plugin marketplace update investflow && claude plugin update invest-flow@investflow`
+  - Codex：`codex plugin marketplace upgrade investflow && codex plugin add invest-flow@investflow`
+  - 其他 Agent（`skills.sh`）：`npx -y skills@latest update`（如上游新增了 skill，请提醒我再跑一次 `npx -y skills@latest add cryptowizard0/ai-investment-advisor`）
+完成后告知我是否需要重启/重载客户端。
+```
+
+### 老用户从旧版 repo-local（`investflow-local`）迁移到远程自动更新
+
+此前按旧文档执行过 `/plugin marketplace add .`（安装的是 `invest-flow@investflow-local`）的用户，建议先移除旧本地源再切换到 GitHub 远程源 `investflow`，避免同技能出现两份：
+
+- **脚本一键迁移**：先用 `./install.sh install --migrate --dry-run` 预览，确认无误后执行 `./install.sh install --migrate`。
+- **手动迁移（Claude Code）**：
+  ```bash
+  claude plugin uninstall invest-flow@investflow-local --scope user   # 或 --scope local
+  claude plugin marketplace remove investflow-local
+  claude plugin marketplace add cryptowizard0/ai-investment-advisor
+  claude plugin install invest-flow@investflow --scope local
+  ```
+- **手动迁移（Codex）**：
+  ```bash
+  codex plugin remove invest-flow@investflow-local
+  codex plugin marketplace remove investflow-local
+  codex plugin marketplace add cryptowizard0/ai-investment-advisor
+  codex plugin add invest-flow@investflow
+  ```
+
+### 工作区边界与 Python 环境说明
+
+- **远程插件与本地仓库边界**：纯 Prompt / 研判类技能在通过远程 GitHub Marketplace 安装后，可在任意目录直接运行；涉及配套 Python 脚本（`plugins/invest-flow/skills/.../scripts/`）、读写共享缓存 `output/cache/market-data/` 或使用 `./web/run.sh` 本地报告阅读器的技能（如 `monitor-index-cycle`、`monitor-index-valuation`、`monitor-nhnl-bottom`、`monitor-market-regime`、`chain-alpha-position-plan`、`market-data-router`、`research-reportify`、`output-report-index`），仍推荐在 clone 后的本仓库工作目录内运行。
+- **Python 依赖**：原生插件安装与 `./install.sh` 均不准备 Python 环境；如使用带脚本的技能，请按需自行创建 `.venv` 并安装 `yfinance pandas requests pyyaml`。
+
+示例（安装完成后通用）：
 
 ```text
 使用 InvestFlow 分析 TSLA
@@ -42,11 +169,6 @@ InvestFlow 是一个仓库内置的投资研究插件，同时兼容 Codex 和 C
 使用 InvestFlow 用 chain-alpha 研究 AI 数据中心电力产业链
 使用 InvestFlow 分析 HBM 产业链
 ```
-
-如果插件没有出现，先确认这些文件存在：
-
-- Codex：`plugins/invest-flow/.codex-plugin/plugin.json` 和 `.agents/plugins/marketplace.json`
-- Claude Code：`plugins/invest-flow/.claude-plugin/plugin.json` 和 `.claude-plugin/marketplace.json`
 
 ## 首推工作流：chain-alpha 产业链选股
 
@@ -223,8 +345,8 @@ http://127.0.0.1:8000/output/index.html
 
 ## 维护说明
 
-- 这是仓库内置插件，不是远程市场包。
-- 投资技能只维护在 `plugins/invest-flow/skills/`，两个平台共享同一份。
+- InvestFlow 通过 GitHub 远程插件市场（`cryptowizard0/ai-investment-advisor`，市场名 `investflow`）分发，同时支持 `skills.sh` 自动发现。
+- 投资技能只维护在 `plugins/invest-flow/skills/`，所有平台共享同一份。
 - Codex 插件发现元数据位于 `.agents/plugins/marketplace.json`，Claude Code 位于 `.claude-plugin/marketplace.json`。
-- 插件打包信息变更时，需同步更新两份 manifest 和两份 marketplace，并保持四处版本一致。
+- 发布插件变更时，需同步更新两份 manifest 和两份 marketplace，并同步递增四处 `version` 以触发客户端自动更新。
 - README 中的技能名称应与 `plugins/invest-flow/skills/` 下的目录保持一致。

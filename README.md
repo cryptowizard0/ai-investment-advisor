@@ -2,7 +2,7 @@
 
 [中文文档](README.zh-CN.md)
 
-InvestFlow is a repo-local agent plugin for investment research, compatible with both Codex and Claude Code. It bundles reusable skills for market scans, industry-chain research, single-stock analysis, earnings review, reflexivity analysis, and routed market data.
+InvestFlow is an agent plugin for investment research distributed via GitHub remote Marketplace (`cryptowizard0/ai-investment-advisor`), compatible with Claude Code, Codex, and other agents via `skills.sh`. It bundles reusable skills for market scans, industry-chain research, single-stock analysis, earnings review, reflexivity analysis, and routed market data.
 
 Its flagship workflow is **chain-alpha** — a theme → industry-chain → investable-company funnel with ongoing revenue/profit-delivery tracking. See [Featured Workflow: chain-alpha](#featured-workflow-chain-alpha).
 
@@ -20,32 +20,154 @@ The canonical plugin package lives in `plugins/invest-flow/`. Packaged skills li
 
 ## Quick Start
 
-### Codex
+> **Choose one installation channel per agent**: install either via the **native marketplace plugin** (recommended — managed auto-updates) **or** via **`skills.sh`**. Do not install both into the same agent, otherwise every skill will appear twice.
 
-1. Open this repository in Codex.
-2. Reload Codex so it reads `.agents/plugins/marketplace.json`.
-3. Install `InvestFlow` from the local plugin marketplace.
-4. Use the skills directly in Codex prompts.
+### Option 1: Native CLI Commands (Recommended — Managed Auto-Updates)
 
-### Claude Code
+Native marketplace installs receive automatic version updates from GitHub (`cryptowizard0/ai-investment-advisor`) whenever `plugin.json` / `marketplace.json` increments.
 
-1. Start `claude` in this repository.
-2. Add the local marketplace: `/plugin marketplace add .`
-3. Install the plugin: `/plugin install invest-flow@investflow-local`
-4. Use the skills directly in prompts, or invoke a specific skill with `/invest-flow:skill-name`.
+> **Windows users**: Use these native CLI commands directly in PowerShell / Command Prompt (or run `./install.sh` inside WSL / Git Bash).
 
-Examples (both platforms):
+<details open>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+# Register GitHub remote marketplace and install (default local scope keeps git clean)
+claude plugin marketplace add cryptowizard0/ai-investment-advisor
+claude plugin install invest-flow@investflow --scope local
+
+# Optional: install globally across all directories
+# claude plugin install invest-flow@investflow --scope user
+
+# Refresh immediately when a new version is published
+claude plugin marketplace update investflow && claude plugin update invest-flow@investflow --scope local
+```
+
+Restart/reload Claude Code after installing or updating. Invoke any skill directly in prompts or with `/invest-flow:skill-name`.
+
+</details>
+
+<details>
+<summary><strong>Codex</strong></summary>
+
+```bash
+# Register GitHub remote marketplace and install
+codex plugin marketplace add cryptowizard0/ai-investment-advisor
+codex plugin add invest-flow@investflow
+
+# Refresh immediately when a new version is published
+codex plugin marketplace upgrade investflow && codex plugin add invest-flow@investflow
+```
+
+Reload Codex if already open. On older Codex CLI builds without `codex plugin marketplace`, run `/plugins` inside the Codex TUI to add `cryptowizard0/ai-investment-advisor` and install `invest-flow@investflow`.
+
+</details>
+
+<details>
+<summary><strong>Other Agents via <code>skills.sh</code> (Cursor, Windsurf, OpenCode, Copilot, Gemini CLI, Amp, Devin, Pi, etc.)</strong></summary>
+
+`npx skills@latest` automatically discovers all 22 skills under `plugins/invest-flow/skills/`:
+
+```bash
+# Interactive agent selection
+npx -y skills@latest add cryptowizard0/ai-investment-advisor
+
+# Or target a specific agent directly
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
+
+# Update installed skills (re-run `add` if upstream added new skills)
+npx -y skills@latest update
+```
+
+</details>
+
+### Option 2: One-Command Script (`./install.sh`, macOS / Linux / WSL / Git Bash)
+
+`./install.sh` is a minimal, Bash 3.2+ wrapper for native plugins (`claude` / `codex`) and `skills.sh` (`--target other`). It works both inside a cloned repository and standalone outside it, and never modifies Python `.venv` or `.env`.
+
+```bash
+# Auto-detect Claude Code / Codex, add GitHub marketplace, and install
+./install.sh
+
+# Preview commands with zero side effects
+./install.sh --dry-run
+
+# Install for a specific target / scope
+./install.sh --target claude --scope user
+./install.sh --target codex
+./install.sh --target other --agent cursor
+
+# Check installed vs remote latest version (offline-safe)
+./install.sh check
+
+# Refresh marketplace and update to the latest version
+./install.sh update
+
+# Migrate from legacy repo-local `investflow-local` to GitHub remote `investflow`
+./install.sh install --migrate
+
+# Uninstall
+./install.sh uninstall --target claude --scope local
+```
+
+### Option 3: Let Your AI Agent Install or Update (Copy-Paste Prompts)
+
+**Install Prompt (copy into your Agent):**
+
+```text
+Please install the InvestFlow plugin from `cryptowizard0/ai-investment-advisor` for my current agent environment:
+- If we are already inside a cloned `ai-investment-advisor` repository (where `./install.sh` exists), run `./install.sh --dry-run` first to preview, then run `./install.sh --yes` and `./install.sh check`, and report the final Summary. If it reports `MANUAL_ACTION` due to a legacy local `investflow-local` source, ask me before running `./install.sh install --migrate --yes`.
+- If this repo is NOT cloned locally, do NOT run `curl | bash`; instead run the native CLI commands directly:
+  - Claude Code: `claude plugin marketplace add cryptowizard0/ai-investment-advisor` then `claude plugin install invest-flow@investflow --scope local` (or `--scope user` if I want it globally)
+  - Codex: `codex plugin marketplace add cryptowizard0/ai-investment-advisor` then `codex plugin add invest-flow@investflow`
+  - Other agents: `npx -y skills@latest add cryptowizard0/ai-investment-advisor`
+Do not create `.venv`, run `pip install`, or modify `.env`. Tell me if I need to restart/reload the client.
+```
+
+**Update Prompt (copy into your Agent):**
+
+```text
+Please update my installed InvestFlow plugin (`invest-flow@investflow` from `cryptowizard0/ai-investment-advisor`) to the latest version:
+- If `./install.sh` exists in the current workspace, run `./install.sh update --dry-run`, then `./install.sh update --yes` and `./install.sh check`, and report the before/after version and Summary. If it reports `MANUAL_ACTION` for a legacy `investflow-local` source, ask me before running with `--migrate`.
+- Otherwise, do NOT run `curl | bash`; run the native update commands directly:
+  - Claude Code: `claude plugin marketplace update investflow && claude plugin update invest-flow@investflow`
+  - Codex: `codex plugin marketplace upgrade investflow && codex plugin add invest-flow@investflow`
+  - Other agents (`skills.sh`): `npx -y skills@latest update` (and mention re-running `npx -y skills@latest add cryptowizard0/ai-investment-advisor` if upstream added new skills)
+Tell me if I need to restart/reload the client.
+```
+
+### Migrating from Legacy Local `investflow-local`
+
+If you previously installed InvestFlow from a local clone via `/plugin marketplace add .` (`invest-flow@investflow-local`), remove the old local source before switching to the GitHub remote marketplace `investflow` (so skills are not duplicated):
+
+- **Via script**: `./install.sh install --migrate` (preview first with `./install.sh install --migrate --dry-run`).
+- **Manual (Claude Code)**:
+  ```bash
+  claude plugin uninstall invest-flow@investflow-local --scope user   # or --scope local
+  claude plugin marketplace remove investflow-local
+  claude plugin marketplace add cryptowizard0/ai-investment-advisor
+  claude plugin install invest-flow@investflow --scope local
+  ```
+- **Manual (Codex)**:
+  ```bash
+  codex plugin remove invest-flow@investflow-local
+  codex plugin marketplace remove investflow-local
+  codex plugin marketplace add cryptowizard0/ai-investment-advisor
+  codex plugin add invest-flow@investflow
+  ```
+
+### Workspace, Script Path Boundary & Python Note
+
+- **Remote plugin vs local repository boundary**: Pure-prompt analysis skills work in any directory once installed from the remote GitHub Marketplace. Skills that execute bundled Python helper scripts (`plugins/invest-flow/skills/.../scripts/`), read/write shared `output/cache/market-data/` caches, or use the `./web/run.sh` local report reader (such as `monitor-index-cycle`, `monitor-index-valuation`, `monitor-nhnl-bottom`, `monitor-market-regime`, `chain-alpha-position-plan`, `market-data-router`, `research-reportify`, and `output-report-index`) should still be run inside a cloned copy of this repository.
+- **Python environment**: Neither native plugin installation nor `./install.sh` creates `.venv` or installs Python packages. If you use script-backed skills, prepare `.venv` and install `yfinance pandas requests pyyaml` on demand.
+
+Examples (after installation):
 
 ```text
 Use InvestFlow to run a multi-agent analysis for TSLA.
 Use InvestFlow to scan the US market close today.
 Use InvestFlow to map the HBM supply chain with chain-alpha.
 ```
-
-If the plugin does not appear, confirm these files exist:
-
-- Codex: `plugins/invest-flow/.codex-plugin/plugin.json` and `.agents/plugins/marketplace.json`
-- Claude Code: `plugins/invest-flow/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`
 
 ## Featured Workflow: chain-alpha
 
@@ -222,8 +344,8 @@ Avoid using bare `python -m http.server` for this reader. Python's default stati
 
 ## Maintenance Notes
 
-- This is a repo-local plugin, not a remote marketplace package.
-- Keep investment skills under `plugins/invest-flow/skills/`; both platforms load the same skill files.
-- Keep Codex plugin discovery metadata in `.agents/plugins/marketplace.json` and Claude Code metadata in `.claude-plugin/marketplace.json`.
-- When plugin packaging changes, update both manifests and both marketplace entries together, and keep all four versions in sync.
+- InvestFlow is distributed as a GitHub remote marketplace plugin (`cryptowizard0/ai-investment-advisor`, marketplace name `investflow`) and is also auto-discovered by `skills.sh`.
+- Keep investment skills under `plugins/invest-flow/skills/`; all platforms load the same skill files.
+- Keep Codex marketplace metadata in `.agents/plugins/marketplace.json` and Claude Code marketplace metadata in `.claude-plugin/marketplace.json`.
+- When releasing plugin changes, update both manifests and both marketplace entries together and increment all four `version` fields in sync so clients receive automatic updates.
 - Keep README skill names aligned with the directories under `plugins/invest-flow/skills/`.

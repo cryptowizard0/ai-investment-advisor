@@ -238,9 +238,15 @@ class PackageContractTests(unittest.TestCase):
             },
             {codex_manifest["version"]},
         )
+        self.assertEqual(codex_market["name"], "investflow")
+        self.assertEqual(claude_market["name"], "investflow")
+        self.assertEqual(codex_market["interface"]["displayName"], "InvestFlow - Chain Alpha")
         self.assertEqual(codex_plugin["source"]["path"], "./plugins/invest-flow")
         self.assertEqual(claude_plugin["source"], "./plugins/invest-flow")
-        self.assertEqual(claude_market["metadata"]["description"], "Repo-local marketplace for InvestFlow with the canonical Chain Alpha workflow.")
+        self.assertEqual(
+            claude_market["metadata"]["description"],
+            "InvestFlow marketplace for AI-driven investment research with the canonical Chain Alpha workflow.",
+        )
 
     def test_cross_skill_invocations_resolve_to_canonical_ids(self) -> None:
         chain_alpha_content = (SKILLS_ROOT / "chain-alpha" / "SKILL.md").read_text(
