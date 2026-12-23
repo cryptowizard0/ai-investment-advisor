@@ -76,11 +76,11 @@ Turn a big theme into investable companies. `chain-alpha` is the flagship — se
 
 | Skill | Purpose | Use when |
 |---|---|---|
-| `chain-alpha` | Orchestrates the four canonical chain-alpha steps (`chain-alpha-industry-analysis` → `chain-alpha-company-discovery` → `chain-alpha-company-verification` → `chain-alpha-position-plan`) with in-step subagent fan-out (Claude Code parallel; Codex parallel when explicitly requested and available; otherwise serial fallback) and funnel discipline. | You want the full theme-to-company-to-entry-plan workflow in one run. |
+| `chain-alpha` | Orchestrates the four canonical chain-alpha steps (`chain-alpha-industry-analysis` → `chain-alpha-company-discovery` → `chain-alpha-company-verification` → `chain-alpha-position-plan`) with in-step subagent fan-out (parallel by default on Claude Code and on Codex when subagent dispatch tools are available; otherwise serial fallback) and funnel discipline. | You want the full theme-to-company-to-entry-plan workflow in one run. |
 | `chain-alpha-industry-analysis` | Plain-language industry definition, growth hard gate with industry-cycle staging (four-stage timeline + current-stage marker), full industry-chain panorama, and supply-demand mismatch link discovery with a profit-growth gate. | You have a big theme and need to understand what the industry actually is, which cycle stage it is in, why growth can stay high, the whole chain, and the links where demand outruns supply and can translate into profit growth. |
 | `chain-alpha-company-discovery` | Sub-link breakdown and monopoly screening with CR3, margin, revenue-share, and profit-growth gates. | You confirmed a mismatch link and need the <=10 strongest companies in it. |
 | `chain-alpha-company-verification` | 100-point four-tier company verification with profit-growth gating (grading only, no position sizing). | You have candidates and need a gold-pool/pass/pending/reject grade; pass-and-above names hand off to step 4 for sizing. |
-| `chain-alpha-position-plan` | chain-alpha step 4: type gate → PE/PS ruler (with alert lines) → 5-year TTM percentile band → potential risk → growth-digestion check → entry decision, position cap, entry range, staged buying plan, and blocking/reopen conditions. | Verification produced a grade and you need an executable entry plan. (Also listed under category 2.) |
+| `chain-alpha-position-plan` | chain-alpha step 4: type gate → PE/PS ruler (with alert lines) → 5-year TTM percentile band → potential risk → growth-digestion check → entry decision, position cap, entry range, staged buying plan, and blocking/reopen conditions. | Verification produced a grade and you need an executable entry plan. (Can also run standalone outside chain-alpha for single-stock relative valuation and hypothetical entry planning.) |
 
 ### 2. Research a single stock (you bring a ticker)
 
@@ -96,15 +96,15 @@ Judge one company from several independent angles. `research-stock` orchestrates
 | `research-reportify` | Standardized 8-part stock report with a buy-side-grade decision layer (3-scenario valuation, falsifiable thesis, catalysts, tracking dashboard). | You need a repeatable, formal, trackable report covering facts, interpretation, decision, and risk. |
 | `research-earnings` | Institutional earnings, guidance, call, and expectation-gap analysis; it is not one of the five default `research-stock` stages. | The user specifies a reporting period or a relevant new earnings event occurs. |
 
-### 3. Daily & periodic tracking (you bring a calendar)
+### 3. Monitor recurring state (you bring a calendar or index)
 
-Recurring reads that work well as scheduled tasks.
+Recurring reads and index checks that work well as scheduled tasks or event-triggered updates.
 
 | Skill | Fixed cadence | Supplemental triggers | Purpose |
 |---|---|---|---|
 | `monitor-us-market` | After every completed US trading session | Major after-hours events | Conclusion-first Chinese US market close report with a hard length budget, dynamic sector/theme ranking, and a new-dynamics radar. |
 | `monitor-ai-infrastructure` | Weekly | Material hyperscaler capex, architecture, order, or capacity changes | AI infrastructure sector scan whose handoff queue feeds `chain-alpha-industry-analysis` or `chain-alpha`. |
-| `monitor-index-cycle` | Lightweight check after each trading day | State change or scheduled review triggers a full report | Primary price-level bull/bear cycle tracker using close-to-close 20% reversal thresholds with failed-rally voiding (pending rally vs confirmed bull, void/confirm lines) and P/E-vs-earnings decomposition; each dated run ships bull/bear Markdown plus one combined HTML page. |
+| `monitor-index-cycle` | Lightweight check after each trading day | State change or scheduled review triggers a full report | Primary price-level bull/bear cycle tracker using close-to-close 20% reversal thresholds with failed-rally voiding (pending rally vs confirmed bull, void/confirm lines) and P/E-vs-earnings decomposition; each dated run ships bull/bear Markdown plus one combined HTML page (with full-history bull/bear and rolling 10-year P/E percentile charts). |
 | `monitor-index-valuation` | Monthly | Index move of at least ±5%, constituent changes, or material earnings-caliber changes | Index valuation price-sensitivity table (10-year default percentile unified with `monitor-index-cycle`, optional `--index-close` benchmark levels) with single-caliber guardrails and asset-appropriate second ruler (P/B for heavy-asset cyclicals; Forward P/E or P/S preferred for tech/semiconductors). Nasdaq is always NDX. |
 | `monitor-nhnl-bottom` | Weekly light check | Sharp drawdowns, capitulation-like sessions, or "is this the bottom?" questions | Elder-style 252-day NH-NL breadth state machine (auxiliary breadth read alongside `monitor-index-cycle`: breadth capitulation, bullish divergence, breadth confirmation) with universe-rescaled thresholds, SOX/NDX presets, and two-sided trigger playbooks; ships a chart-backed HTML dashboard linking to the full report. |
 | `monitor-market-regime` | After cycle or weekly breadth updates | State change, conflict review, or multi-index comparison | Read-only index-only synthesis across `monitor-index-cycle` (bull/bear state), `monitor-nhnl-bottom` (turning-point prompts), and the shared 10-year index valuation cache (display only); ships registry scope validation, 27-cell conflict rules, price-level ladder, weekly replay script, and an offline chart-backed HTML dashboard linking back to the Markdown and sub-reports. |
@@ -136,15 +136,19 @@ Use invest-flow:research-earnings to analyze NVIDIA's latest earnings.
 Use invest-flow:output-report-index to update the output report index.
 ```
 
-For provider-backed market data, create a local `.env` from `.env_example` and add the relevant API keys.
+For provider-backed market data, create a local `.env` from `.env_example` and add the relevant API keys. When web research is needed, skills prefer installed Firecrawl skills first and fall back to the session's built-in web search or browser tools.
 
 ## Local Report Reader
 
-The primary local reader lives under `web/`. It scans Markdown reports in `output/{chain-alpha,monitor,research}/`, exposes report metadata and raw Markdown through FastAPI, and renders the selected report in a light React two-pane interface.
+The primary local reader lives under `web/`. It scans Markdown reports in `output/{chain-alpha,monitor,research}/`, exposes metadata, search, facets, live change events, and raw Markdown through FastAPI, and renders reports in a light React two-pane interface.
 
-For numbered revisions such as `(1)` and `(2)`, the reader shows the highest suffix by default and keeps earlier copies available in an expandable “旧版本” list.
+Key features:
 
-The sidebar can narrow the report list by one or more categories and skills plus an inclusive date range; active filters can be combined or cleared together.
+- **Full-text search with snippets**: SQLite FTS5 trigram search (`3+` characters with BM25 ranking and highlighted snippets; `<3` characters matches extracted tickers directly), combinable with sidebar filters.
+- **Multi-facet filtering**: Narrow the report list by one or more **categories**, **skills**, **tickers**, and **industry-chain themes** (normalized via `web/backend/aliases.json`), plus an inclusive **date range**; active filters combine and clear together.
+- **Live file watching & SSE sync**: Watches `output/` via `watchdog` and streams incremental `added` / `updated` / `removed` events over `/api/events`. New or edited reports update automatically, recently changed items highlight briefly, and an open report shows a reload prompt (`刷新正文`) when modified on disk.
+- **Numbered revision grouping**: For numbered revisions such as `(1)` and `(2)`, the reader shows the highest suffix by default and keeps earlier copies in an expandable “旧版本” list.
+- **In-app report links**: Relative links between Markdown reports resolve to hash routes inside the reader with back-button navigation (`← 返回`).
 
 Start the complete reader with one command:
 
@@ -164,13 +168,13 @@ Generated reports and cache files are written under `output/`:
 | Research series | `output/research/` |
 | Monitor series | `output/monitor/` |
 | Report index | `output/index.md`, `output/index.html` |
-| Market data cache | `output/cache/market-data/` |
+| Market data cache | `output/cache/market-data/` (including `index-cycle/`, `nhnl/`, `index-valuation/`) |
 
 The output root is limited to these three topic directories, `cache/`, and the two root index files.
 
 Within each series folder, report files are distinguished by skill prefixes (e.g. `chain-alpha-industry-analysis-...`, `research-fundamentals-...`, `monitor-us-market-...`, etc.). Normal duplicate handling still applies using `(1)`, `(2)` suffixes.
 
-Report generators avoid overwriting and append numbered suffixes such as `(1)` and `(2)` when a dated report filename already exists; all four index monitor skills (`monitor-index-cycle`, `monitor-nhnl-bottom`, `monitor-index-valuation`, `monitor-market-regime`) follow the unified `{CODE}-{YYYY-MM-DD}` naming convention.
+Report generators avoid overwriting and append numbered suffixes such as `(1)` and `(2)` when a dated report filename already exists; all four index monitor skills (`monitor-index-cycle`, `monitor-nhnl-bottom`, `monitor-index-valuation`, `monitor-market-regime`) follow the unified `{CODE}-{YYYY-MM-DD}` naming convention. `monitor-index-cycle`, `monitor-nhnl-bottom`, and `monitor-market-regime` also output companion offline chart-backed HTML dashboards under `output/monitor/` that link back to their Markdown reports.
 
 The generated HTML reader remains available as a legacy fallback through the UTF-8 report server:
 
