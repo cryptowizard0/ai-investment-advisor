@@ -261,6 +261,26 @@ def tone_span(value: float | None, flat: float) -> str:
     return f'<span class="{tone or "na"}">{ARROWS[tone]} {signed(value)}</span>'
 
 
+def numbered(items: list[tuple[str, str | None]]) -> str:
+    return "".join(
+        f'<li><span class="num">{i}</span><div><div class="tk-head">{bold(text)}</div>'
+        + (f"<details><summary>展开细节</summary><p>{bold(detail)}</p></details>" if detail else "")
+        + "</div></li>" for i, (text, detail) in enumerate(items, 1))
+
+
+def icon(name: str, size: int) -> str:
+    paths = {
+        "up": '<polyline points="3,18 9,12 13,16 21,8"/><polyline points="15,8 21,8 21,14"/>',
+        "down": '<polyline points="3,6 9,12 13,8 21,16"/><polyline points="15,16 21,16 21,10"/>',
+        "warn": '<path d="M12 3 L22 20 H2 Z"/><line x1="12" y1="10" x2="12" y2="14"/><circle cx="12" cy="17" r="0.6"/>',
+        "flat": '<circle cx="12" cy="12" r="9"/><line x1="8" y1="12" x2="16" y2="12"/>',
+        "doc": '<path d="M6 3 H14 L19 8 V21 H6 Z"/><polyline points="14,3 14,8 19,8"/>'
+               '<line x1="9" y1="13" x2="16" y2="13"/><line x1="9" y1="17" x2="16" y2="17"/>',
+    }
+    return (f'<svg class="icon" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths[name]}</svg>')
+
+
 def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | None, md_name: str) -> str:
     label, meaning, tone = state_text(summary)
     main, check = gr.SOURCES[summary["primary"]], gr.SOURCES[summary["check"]]
@@ -276,10 +296,7 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | Non
             f'<dt>四周</dt><dd>{tone_span(g["month"], gr.TREND_FLAT)}</dd>'
             f'<dt>{check} 四周</dt><dd>{tone_span(g["check_month"], gr.TREND_FLAT)}</dd></dl>{year}</div>')
 
-    points = "".join(
-        f'<li>{bold(p["text"])}'
-        + (f'<details><summary>展开细节</summary><p>{bold(p["detail"])}</p></details>' if p.get("detail") else "")
-        + "</li>" for p in notes["points"])
+    points = numbered([(p["text"], p.get("detail")) for p in notes["points"]])
 
     view_tone = {"看涨": "up", "看平": "flat", "看跌": "down"}
     verdicts = "".join(
@@ -304,7 +321,7 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | Non
         f'<tr><td>{esc(q["gpu"])}</td><td>{esc(q["basis"])}</td><td>{usd(q["price"])}</td>'
         f'<td><a href="{esc(q["url"])}" target="_blank" rel="noopener">{q["date"]}</a></td></tr>'
         for q in notes.get("quotes", []))
-    quotes = (f'<h3>其他口径报价</h3><p>口径各不相同，只看量级。</p><div class="scroll"><table><thead><tr><th>显卡</th>'
+    quotes = (f'<h4>其他口径报价</h4><p>口径各不相同，只看量级。</p><div class="scroll"><table><thead><tr><th>显卡</th>'
               f'<th>口径</th><th>价格</th><th>日期</th></tr></thead><tbody>{quote_rows}</tbody></table></div>'
               if quote_rows else "")
     sources = "".join(f'<li><a href="{esc(s["url"])}" target="_blank" rel="noopener">{esc(s["title"])}</a></li>'
@@ -321,63 +338,85 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | Non
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>算力监控 · {notes["analysis_date"]}</title><style>{CSS}</style></head><body><main>
-<header><div><h1>算力监控</h1><p>租一张 AI 显卡，一小时多少钱 · 数据截至 {summary["as_of"]}</p></div>
-<a class="report" href="{quote(md_name)}">完整报告</a></header>
+<p class="eyebrow">算力监控速览 · 租一张 AI 显卡，一小时多少钱</p>
+<section class="panel"><header><div><h1>算力监控：GPU 租金</h1>
+<p class="meta">分析 {notes["analysis_date"]} · 数据截至 {summary["as_of"]}</p></div>
+<a class="report" href="{quote(md_name)}">{icon("doc", 16)}查看完整报告</a></header>
 {warn}
-<section class="hero {tone}"><span class="state">{label}</span><h2>{bold(notes["headline"])}</h2><p>{meaning}。</p></section>
+<div class="verdict {tone}"><div class="verdict-icon">{icon(tone, 28)}</div><div><div class="verdict-title">{label}</div>
+<div class="verdict-lead">{bold(notes["headline"])}</div><div class="verdict-sub">{meaning}。</div></div></div>
 <div class="tiles">{"".join(tiles)}</div>
 <p class="hint">美元 / 每张卡每小时，{main} 指数；{check} 是另一家指数，用来核对方向。型号越往右越新。</p>
-<h2>本周要点</h2><ol class="points">{points}</ol>
-<h2>四周走势，两家指数对着看</h2>
+<h3>一分钟结论</h3><ol class="takeaways">{points}</ol>
+<h3>四周走势，两家指数对着看</h3>
 <p class="hint">四周前都当作 100。线往上是变贵，往下是变便宜。</p>
 <div class="charts" id="charts"></div>
-<h2>接下来怎么看</h2><div class="cards">{verdicts}</div>
-<h2>提前预警的信号</h2><ul class="signals">{signals}</ul>
-<h2>下周盯三件事</h2><ol class="points">{"".join(f"<li>{bold(w)}</li>" for w in notes["watch"])}</ol>
+<h3>接下来怎么看</h3><div class="cards">{verdicts}</div>
+<h3>提前预警的信号</h3><ul class="signals">{signals}</ul>
+<h3>下周盯三件事</h3><ol class="takeaways three">{numbered([(w, None) for w in notes["watch"]])}</ol>
 <details class="more"><summary>数据明细、口径与来源</summary>
-<h3>两家指数对照</h3><div class="scroll"><table><thead><tr><th>显卡</th><th>{main}</th><th>四周</th><th>{check}</th><th>四周</th><th>方向</th></tr></thead>
+<h4>两家指数对照</h4><div class="scroll"><table><thead><tr><th>显卡</th><th>{main}</th><th>四周</th><th>{check}</th><th>四周</th><th>方向</th></tr></thead>
 <tbody>{price_rows}</tbody></table></div><ul>{ratio_rows}</ul>{quotes}
-<h3>口径</h3><ul>{"".join(f"<li>{esc(line)}</li>" for line in rule_lines())}</ul>
-<h3>来源</h3><ul><li><a href="{gr.SD_BASE}" target="_blank" rel="noopener">Silicon Data 指数</a></li>
-<li><a href="https://data.ornn.com/preview" target="_blank" rel="noopener">Ornn OCPI</a></li>{sources}{missing}</ul></details>
+<h4>口径</h4><ul>{"".join(f"<li>{esc(line)}</li>" for line in rule_lines())}</ul>
+<h4>来源</h4><ul><li><a href="{gr.SD_BASE}" target="_blank" rel="noopener">Silicon Data 指数</a></li>
+<li><a href="https://data.ornn.com/preview" target="_blank" rel="noopener">Ornn OCPI</a></li>{sources}{missing}</ul></details></section>
 <footer>{DISCLAIMER}</footer></main><div id="tip" role="status"></div>
 <script type="application/json" id="data">{payload}</script><script>{JS}</script></body></html>
 """
 
 
+# Colours, panel, verdict and numbered cards follow the other monitor-* pages.
 CSS = """
-:root{color-scheme:light;--bg:#f6f6f4;--card:#fff;--ink:#191919;--muted:#666;--line:#e3e3e0;--up:#006c10;--down:#b42324;--warn:#8a5a00;
---upbg:#0aac231a;--downbg:#dc3c3d1a;--warnbg:#fbb31529;--flatbg:#8a8a8a1f;--s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--muted:#9c9c9c;--line:#2e2e2e;--up:#3ccf55;
---down:#f07071;--warn:#fbb315;--s0:#338ced;--s1:#e76624;--s2:#00a888;--s3:#d28e05}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif}
-main{max-width:920px;margin:0 auto;padding:28px 18px 48px}a{color:inherit}
-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}h1{margin:0;font-size:26px}header p,.hint,footer,small{color:var(--muted);font-size:13px}
-header p{margin:2px 0 0}.report{flex:none;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 12px;font-size:14px;text-decoration:none}
-h2{font-size:18px;margin:32px 0 10px}h3{font-size:15px;margin:18px 0 6px}.hint{margin:8px 0}.stale{margin:14px 0 0;color:var(--warn);font-size:14px}
-.up{color:var(--up)}.down{color:var(--down)}.warn{color:var(--warn)}.flat,.na{color:var(--muted)}
-.hero{margin:18px 0 14px;padding:18px 20px;border-radius:14px;color:var(--ink);background:var(--flatbg)}
-.hero.up{background:var(--upbg)}.hero.down{background:var(--downbg)}.hero.warn{background:var(--warnbg)}
-.hero h2{margin:8px 0 4px;font-size:22px;line-height:1.4}.hero p{margin:0;color:var(--muted);font-size:14px}
-.state{font-weight:650;font-size:14px;padding:2px 10px;border-radius:99px;background:var(--card)}
-.hero.up .state{color:var(--up)}.hero.down .state{color:var(--down)}.hero.warn .state{color:var(--warn)}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tile,.card,.chart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
-.tile-name{color:var(--muted);font-size:14px}.price{font-size:28px;font-weight:650;line-height:1.3}
-dl{display:grid;grid-template-columns:auto 1fr;gap:0 8px;margin:4px 0 0;font-size:14px}dt{color:var(--muted)}dd{margin:0}.sub{font-size:13px;color:var(--muted);margin-top:4px}
-.points{margin:0;padding-left:22px}.points li{margin:8px 0;padding-left:4px}.points li::marker{color:var(--muted)}
-details summary{cursor:pointer;color:var(--muted);font-size:13px}details p{margin:4px 0 0;font-size:14px;color:var(--muted)}
-.charts{display:grid;grid-template-columns:1fr 1fr;gap:10px}.chart-title{font-size:14px;font-weight:600}.chart-title small{font-weight:400;margin-left:6px}
+:root{color-scheme:light;--bg:#f6f6f4;--surface:#ffffff;--surface-alt:#fafaf8;--text:#191919;--muted:#666666;--line:#e3e3e0;
+--link:#257de0;--good:#0aac23;--good-ink:#006c10;--warning:#fbb315;--warn-ink:#8a5a00;--critical:#dc3c3d;--crit-ink:#b42324;--neutral:#8a8a8a;
+--s0:#257de0;--s1:#f47230;--s2:#00b894;--s3:#f2a600}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111111;--surface:#191919;--surface-alt:#212121;--text:#efefef;--muted:#9c9c9c;--line:#2e2e2e;
+--link:#338ced;--good-ink:#3ccf55;--warn-ink:#fbb315;--crit-ink:#f07071;--s0:#338ced;--s1:#e76624;--s2:#00a888;--s3:#d28e05}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px 20px 48px}
+.eyebrow{margin:0;color:var(--muted);font-size:13px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px;margin-top:10px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+h1{margin:0;font-size:22px;line-height:1.3}.meta{margin:3px 0 0;color:var(--muted);font-size:13px}
+.report{display:inline-flex;flex:none;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;border:1px solid var(--line);color:var(--text);text-decoration:none;font-size:14px}
+.report:hover{border-color:var(--link);color:var(--link)}.icon{flex:none}
+.stale{margin:12px 0 0;color:var(--warn-ink);font-size:14px}
+.verdict{display:flex;gap:14px;margin:16px 0;padding:14px 16px;border-radius:12px;border-left:5px solid var(--neutral);background:color-mix(in srgb,var(--neutral) 9%,transparent)}
+.verdict.up{border-color:var(--good);background:color-mix(in srgb,var(--good) 9%,transparent)}
+.verdict.down{border-color:var(--critical);background:color-mix(in srgb,var(--critical) 9%,transparent)}
+.verdict.warn{border-color:var(--warning);background:color-mix(in srgb,var(--warning) 12%,transparent)}
+.verdict-icon{color:var(--muted);padding-top:2px}.up .verdict-icon{color:var(--good-ink)}.down .verdict-icon{color:var(--crit-ink)}.warn .verdict-icon{color:var(--warn-ink)}
+.verdict-title{font-size:20px;font-weight:650}.verdict-lead{font-weight:600;font-size:16px}.verdict-sub{color:var(--muted);font-size:14px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.tile{padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.tile-name{font-size:13px;color:var(--muted)}.price{font-size:26px;font-weight:650;line-height:1.3}
+dl{display:grid;grid-template-columns:auto 1fr;gap:0 8px;margin:4px 0 0;font-size:13px;font-variant-numeric:tabular-nums}dt{color:var(--muted)}dd{margin:0}
+span.up{color:var(--good-ink)}span.down{color:var(--crit-ink)}span.flat,span.na{color:var(--muted)}
+.sub{font-size:13px;color:var(--muted);margin-top:4px}.sub b{color:var(--text)}
+.hint{margin:8px 0;color:var(--muted);font-size:13px}h3{font-size:16px;margin:22px 0 10px}h4{font-size:14px;margin:16px 0 4px}
+.takeaways{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.takeaways.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.takeaways li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-alt)}
+.num{flex:none;width:21px;height:21px;border-radius:50%;background:var(--text);color:var(--surface);font-size:11.5px;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.tk-head{font-size:14px;line-height:1.55}
+details summary{cursor:pointer;color:var(--muted);font-size:13px}details p{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.55}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:12px}.chart{padding:12px 14px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.chart-title{font-size:14px;font-weight:600}.chart-title small{font-weight:400;margin-left:6px;color:var(--muted);font-size:13px}
 .legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--muted)}.legend i,#tip i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
-.chart svg{display:block;width:100%;touch-action:pan-y}.chart text{font-size:11px;fill:var(--muted)}.chart text.end{fill:var(--ink)}
-.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}.card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600}
-.range{font-size:18px;font-weight:650;margin-top:4px}.range small{font-weight:400;margin-left:8px}.card>p{margin:4px 0 8px;font-size:14px}
-.pill{flex:none;font-size:13px;font-weight:600;padding:1px 9px;border-radius:99px;background:var(--flatbg);white-space:nowrap}.pill.up{background:var(--upbg)}.pill.down{background:var(--downbg)}
-.signals{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}
-.signals li{display:flex;gap:12px;align-items:flex-start;padding:11px 14px;border-top:1px solid var(--line)}.signals li:first-child{border-top:0}.signals small{display:block}
-.more{margin-top:32px;border-top:1px solid var(--line);padding-top:14px;font-size:14px}.more>summary{font-size:15px;color:var(--ink)}.more ul{padding-left:20px}
-.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:500}
-footer{margin-top:24px}#tip{position:fixed;display:none;pointer-events:none;z-index:9;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;box-shadow:0 4px 14px #0002}
-@media(max-width:680px){.tiles{grid-template-columns:1fr 1fr}.charts,.cards{grid-template-columns:1fr}.hero h2{font-size:20px}}
+.chart svg{display:block;width:100%;touch-action:pan-y}.chart text{font-size:11px;fill:var(--muted);font-variant-numeric:tabular-nums}.chart text.end{fill:var(--text)}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--muted)}
+.range{font-size:18px;font-weight:650}.range small{font-weight:400;font-size:13px;margin-left:8px;color:var(--muted)}.card>p{margin:2px 0 6px;font-size:14px}
+.pill{flex:none;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--line);white-space:nowrap}
+.pill.up{background:color-mix(in srgb,var(--good) 14%,transparent)}.pill.down{background:color-mix(in srgb,var(--critical) 13%,transparent)}
+.signals{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;font-size:14px}
+.signals li{display:flex;gap:12px;align-items:baseline;padding:10px 14px;border-top:1px solid var(--line)}.signals li:first-child{border-top:0}
+.signals small{display:block;color:var(--muted);font-size:13px}a{color:var(--link)}
+.more{margin-top:22px;font-size:14px}.more>summary{font-size:14px}.more ul{padding-left:20px;margin:6px 0}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;margin-top:6px;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:500}
+footer{margin-top:14px;color:var(--muted);font-size:13px}
+#tip{position:fixed;display:none;pointer-events:none;z-index:9;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;box-shadow:0 4px 14px #0002}
+@media (max-width:760px){main{padding:16px 12px 32px}.panel{padding:16px}.tiles{grid-template-columns:1fr 1fr;gap:8px}.tile{padding:10px}.charts,.cards,.takeaways,.takeaways.three{grid-template-columns:1fr}}
+@media (max-width:480px){header{flex-direction:column}}
 """
 
 JS = """
@@ -404,12 +443,12 @@ function draw(box,c){
  var ends=[];
  c.series.forEach(function(s){
   el('path',{d:s.points.map(function(p,i){return (i?'L':'M')+X(t(p[0])).toFixed(1)+' '+Y(p[1]).toFixed(1)}).join(''),fill:'none',stroke:color(s.name),'stroke-width':2,'stroke-linejoin':'round'},svg);
-  var q=s.points[s.points.length-1];el('circle',{cx:X(t(q[0])),cy:Y(q[1]),r:4,fill:color(s.name),stroke:'var(--card)','stroke-width':2},svg);
+  var q=s.points[s.points.length-1];el('circle',{cx:X(t(q[0])),cy:Y(q[1]),r:4,fill:color(s.name),stroke:'var(--surface)','stroke-width':2},svg);
   ends.push({y:Y(q[1])+4,s:s.name+' '+pc(q[1])})});
  ends.sort(function(a,b){return a.y-b.y});for(var i=1;i<ends.length;i++)ends[i].y=Math.max(ends[i].y,ends[i-1].y+14);
  var over=ends[ends.length-1].y-(H-B);if(over>0)for(i=ends.length-1;i>=0;i--)ends[i].y=Math.min(ends[i].y,H-B-(ends.length-1-i)*14);
  ends.forEach(function(e){el('text',{x:W-R+8,y:e.y,'class':'end'},svg).textContent=e.s});
- var cur=el('line',{y1:T,y2:H-B,stroke:'var(--ink)',opacity:0},svg);
+ var cur=el('line',{y1:T,y2:H-B,stroke:'var(--text)',opacity:0},svg);
  svg.addEventListener('pointermove',function(ev){
   var r=svg.getBoundingClientRect(),d=Math.round((x0+(ev.clientX-r.left-L)/(W-L-R)*(x1-x0))/DAY)*DAY;d=Math.max(x0,Math.min(x1,d));
   cur.setAttribute('x1',X(d));cur.setAttribute('x2',X(d));cur.setAttribute('opacity',.4);
