@@ -913,6 +913,145 @@ class ReviewRegressionTests(unittest.TestCase):
                 rrh.run(["--snapshot-json", str(cycles_like)])
             self.assertEqual(rrh.main(["--snapshot-json", str(cycles_like)]), 1)
 
+    def test_scheme_b_hierarchy_folding_and_signal_strength_tiers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1) SOX pending × P6 (status-note weak signal): subtle strip, folded appendix after ladder
+            fx = _make_full_sox_fixture(root / "sox")
+            out_weak = rrh.run([
+                "--report", str(fx["regime_md"]),
+                "--cache-root", str(fx["cache_root"]),
+                "--as-of", "2026-12-18",
+            ])
+            weak_page = out_weak.read_text(encoding="utf-8")
+
+            # Primary cycle action separated from auxiliary breadth strip + valuation percentile strip;
+            # AI conclusion callout sits at the top of .verdict, pending odds are expanded directly
+            # (not in <details>), and neither exposes raw .md filenames.
+            verdict_start = weak_page.index('<div class="verdict ')
+            verdict_end = weak_page.index("<h3>一分钟白话速读</h3>", verdict_start)
+            verdict_html = weak_page[verdict_start:verdict_end]
+            self.assertIn('<div class="ai-conclusion">', verdict_html)
+            self.assertIn("一句话核心结论", verdict_html)
+            self.assertLess(verdict_html.index('class="ai-conclusion"'), verdict_html.index('class="verdict-action"'))
+            self.assertIn("按周期：按反弹观察，控制仓位，不提前称牛市", verdict_html)
+            self.assertIn('class="aux-strip subtle"', verdict_html)
+            self.assertIn('class="aux-strip val-strip"', verdict_html)
+            self.assertIn("估值分位：", verdict_html)
+            self.assertNotIn("宽度强提示", verdict_html)
+            self.assertIn("宽度辅助：", verdict_html)
+            self.assertIn('<div class="odds-box">', verdict_html)
+            self.assertNotIn("<details", verdict_html)
+            self.assertNotIn(".md", verdict_html)
+
+            # Custom AI-authored ## 核心结论 in Markdown flows straight into .ai-conclusion
+            # (and strips accidental .md filename leaks).
+            custom_md = fx["monitor_dir"] / "monitor-market-regime-SOX-2026-12-18(5).md"
+            md_body = fx["regime_md"].read_text(encoding="utf-8")
+            md_body = md_body.replace(
+                "## 核心结论",
+                "## 核心结论\n\n**一句话总结：** 自定义 AI 核心判断（疑似见底反弹检验期，概率约 60%，不要引用 foo.md）。\n\n- **核心锚点**：守住作废线。\n\n## 占位旧段",
+                1,
+            )
+            custom_md.write_text(md_body, encoding="utf-8")
+            custom_out = rrh.run([
+                "--report", str(custom_md),
+                "--cache-root", str(fx["cache_root"]),
+                "--as-of", "2026-12-18",
+                "--output", str(fx["monitor_dir"] / "custom_conclusion.html"),
+            ])
+            custom_page = custom_out.read_text(encoding="utf-8")
+            cv_start = custom_page.index('<div class="verdict ')
+            cv_end = custom_page.index("<h3>一分钟白话速读</h3>", cv_start)
+            cv_html = custom_page[cv_start:cv_end]
+            self.assertIn("自定义 AI 核心判断（疑似见底反弹检验期，概率约 60%", cv_html)
+            self.assertIn("核心锚点", cv_html)
+            self.assertNotIn("foo.md", cv_html)
+
+            # 27-cell matrix is collapsed by default (<details class="matrix-appendix"> without open)
+            # Top cards sit above takeaways; valuation chart sits right under price chart;
+            # NH-NL section includes concise summary data strip + chart + triggers; matrix is last.
+            self.assertIn('<details class="matrix-appendix">', weak_page)
+            self.assertNotIn('<details class="matrix-appendix" open', weak_page)
+            self.assertIn('class="nhnl-summary"', weak_page)
+            self.assertIn("当前宽度状态", weak_page)
+            self.assertIn("本周新高 / 新低", weak_page)
+            self.assertIn("周宽度比率", weak_page)
+            self.assertIn("距关键阈值", weak_page)
+            self.assertLess(weak_page.index('class="cards"'), weak_page.index('class="verdict '))
+            self.assertLess(weak_page.index('class="verdict '), weak_page.index("一分钟白话速读"))
+            self.assertLess(weak_page.index("一分钟白话速读"), weak_page.index("价格主图（牛熊着色 + 价位线）"))
+            self.assertLess(weak_page.index("价格主图（牛熊着色 + 价位线）"), weak_page.index("估值副图"))
+            self.assertLess(weak_page.index("估值副图"), weak_page.index("关键价位梯子"))
+            self.assertLess(weak_page.index("关键价位梯子"), weak_page.index("宽度辅助参考（NH-NL）"))
+            self.assertLess(weak_page.index("宽度辅助参考（NH-NL）"), weak_page.index("冲突规则矩阵（27 格全定义）"))
+            # One-minute takeaways are rendered expanded (no <details> folding)
+            tk_start = weak_page.index('<ol class="takeaways">')
+            tk_end = weak_page.index("</ol>", tk_start)
+            self.assertNotIn("<details", weak_page[tk_start:tk_end])
+            self.assertIn('class="tk-head"', weak_page[tk_start:tk_end])
+            # No loud ratio meter needle inside the compact breadth card
+            self.assertNotIn("meter-needle", weak_page)
+
+            # 2) Strong signal: NDX bull × 2w P0 active -> highlighted warn strip; 1w watch -> watch-subtle
+            cache_root, monitor_dir, _ = _write_ndx_bull_fixture(root / "ndx", last_ratios=[-0.25, -0.25])
+            for dt_str in ("2026-12-11", "2026-12-18"):
+                _write_nhnl_report(
+                    monitor_dir / f"monitor-nhnl-bottom-NDX-{dt_str}.md",
+                    code="NDX",
+                    analysis_date=dt_str,
+                    data_date=dt_str,
+                    verdict_heading="P0 — 宽度转熊预警",
+                    universe=101,
+                )
+            strong_out = rrh.run([
+                "--code", "NDX",
+                "--cache-root", str(cache_root),
+                "--monitor-dir", str(monitor_dir),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+            ])
+            strong_page = strong_out.read_text(encoding="utf-8")
+            self.assertIn("按周期：按原计划", strong_page)
+            self.assertIn('class="aux-strip warn"', strong_page)
+            self.assertIn("宽度强提示：", strong_page)
+
+            watch_out = rrh.run([
+                "--code", "NDX",
+                "--cache-root", str(cache_root),
+                "--monitor-dir", str(monitor_dir),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+                "--week-in-progress",
+                "--output", str(monitor_dir / "ndx_watch.html"),
+            ])
+            watch_page = watch_out.read_text(encoding="utf-8")
+            self.assertIn('class="aux-strip watch-subtle"', watch_page)
+            self.assertNotIn("宽度强提示", watch_page)
+
+            # 3) Bear × P1 active -> strong highlighted warn strip
+            bear_cache = root / "bear" / "cache"
+            bear_mon = root / "bear" / "monitor"
+            _write_bear_sox_cycle(bear_cache)
+            _write_nhnl_report(
+                bear_mon / "monitor-nhnl-bottom-SOX-2026-12-18.md",
+                code="SOX",
+                analysis_date="2026-12-18",
+                data_date="2026-12-18",
+                verdict_heading="P1 — 宽度投降",
+            )
+            bear_out = rrh.run([
+                "--code", "SOX",
+                "--cache-root", str(bear_cache),
+                "--monitor-dir", str(bear_mon),
+                "--analysis-date", "2026-12-18",
+                "--as-of", "2026-12-18",
+            ])
+            bear_page = bear_out.read_text(encoding="utf-8")
+            self.assertIn("按周期：以防守为主", bear_page)
+            self.assertIn('class="aux-strip warn"', bear_page)
+            self.assertIn("宽度强提示：", bear_page)
+
 
 if __name__ == "__main__":
     unittest.main()

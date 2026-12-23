@@ -555,6 +555,7 @@ class IntegrationSnapshotTests(unittest.TestCase):
             # Mandatory sections present.
             for heading in (
                 "## 适用范围",
+                "## 核心结论",
                 "## 一分钟白话速读",
                 "## 阶段卡",
                 "## 三维读数卡",

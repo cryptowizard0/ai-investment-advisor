@@ -1714,6 +1714,89 @@ def read_report_inputs(text: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _extract_odds_lead(pending_odds: str | None) -> str | None:
+    """Pull the first bold probability sentence from cycle's pending-odds block, if present."""
+    if not pending_odds:
+        return None
+    for line in pending_odds.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("- "):
+            continue
+        cleaned = stripped.replace("**", "")
+        if "概率" in cleaned or "%" in cleaned or "％" in cleaned:
+            first_sent = cleaned.split("。")[0].strip()
+            if first_sent:
+                return first_sent + "。"
+    return None
+
+
+def default_conclusion_lines(snap: dict[str, Any]) -> list[str]:
+    """Deterministic fallback for ``## 核心结论`` (intended to be refined by the agent in Step 3)."""
+    idx, cyc, nhnl, val, reg = snap["index"], snap["cycle"], snap["nhnl"], snap["valuation"], snap["regime"]
+    cur = cyc["current"]
+    state = cyc["state"]
+    code = idx["code"]
+    latest_close = float(cur["latest_close"])
+    data_date = cyc["data_date"]
+
+    if state == "pending":
+        days = (cc.parse_date(data_date) - cc.parse_date(str(cur["start_date"]))).days
+        odds_lead = _extract_odds_lead(cyc.get("pending_odds"))
+        odds_tail = f"按周期历史统计，{odds_lead}" if odds_lead else "能否升级为新牛市仍待价格与时间确认。"
+        lead = (
+            f"**对 {code}（截至 {data_date}）而言，目前处于「反弹（牛市待确认）」第 {days} 天**——"
+            f"已走出纯熊市寻底、进入见底后的反弹检验期。{odds_tail}"
+        )
+        void_line = float(cur["void_line"])
+        settle_line = float(cur["settle_line"])
+        void_pct = _format_pct((void_line / latest_close - 1.0) * 100.0)
+        settle_pct = _format_pct((settle_line / latest_close - 1.0) * 100.0)
+        bullets = [
+            f"**坐实条件**：收盘突破转牛线 **{settle_line:,.2f}**（{settle_pct}），或过转牛观察日 `{cur['settle_date']}` 后再创新高。",
+            f"**证伪条件**：收盘跌破作废线 **{void_line:,.2f}**（{void_pct}）即判反弹作废、熊市延续。",
+        ]
+    elif state == "bull":
+        rev_line = float(cur["reverse_line"])
+        rev_pct = _format_pct((rev_line / latest_close - 1.0) * 100.0)
+        lead = (
+            f"**对 {code}（截至 {data_date}）而言，当前处于已确认的「牛市」周期**——"
+            f"按周期{DEFAULT_ACTIONS['bull']}，守住熊市确认线 {rev_line:,.2f}（{rev_pct}）前维持牛市定性。"
+        )
+        bullets = [
+            f"**转熊裁决线**：收盘跌破熊市确认线 **{rev_line:,.2f}**（{rev_pct}）才确认转熊。",
+        ]
+    else:
+        rev_line = float(cur["reverse_line"])
+        rev_pct = _format_pct((rev_line / latest_close - 1.0) * 100.0)
+        lead = (
+            f"**对 {code}（截至 {data_date}）而言，当前仍处于「熊市」周期**——"
+            f"按周期{DEFAULT_ACTIONS['bear']}，在突破牛市确认线 {rev_line:,.2f}（{rev_pct}）前不提前宣称见底反转。"
+        )
+        bullets = [
+            f"**转强观察线**：收盘涨破牛市确认线 **{rev_line:,.2f}**（{rev_pct}）才进入反弹待确认阶段。",
+        ]
+
+    if reg["conflict_evaluated"] and reg["prompt"]:
+        bullets.append(
+            f"**宽度辅助参考**：当前为 {SHORT_STATE_NAMES.get(nhnl['reviewed_state'], nhnl['reviewed_state'])}，"
+            f"提示「{reg['prompt']}」（参考动作：{reg['action']}）。"
+        )
+    elif state == "bull" and reg.get("safety_note"):
+        bullets.append(f"**风控提醒**：{reg['safety_note']}。")
+
+    if val["available"] and val.get("percentile") is not None:
+        bullets.append(
+            f"**估值水位（仅展示）**：TTM P/E {val['latest_pe']:.1f}x，处于 {val['window_label']} {val['percentile']:.1f}% 分位"
+            + ("（盈利周期股需防盈利拐头导致分位失真）。" if val.get("cyclical_earnings") else "。")
+        )
+
+    return [lead, "", *(f"- {b}" for b in bullets)]
+
+
+def _render_conclusion(snap: dict[str, Any]) -> list[str]:
+    return ["", "## 核心结论", "", *default_conclusion_lines(snap)]
+
+
 def plain_summary_items(snap: dict[str, Any]) -> list[str]:
     """The 4 one-minute takeaways as Markdown list-item bodies (no numbering)."""
     cyc, nhnl, val, reg = snap["cycle"], snap["nhnl"], snap["valuation"], snap["regime"]
@@ -1969,6 +2052,7 @@ def _render_comparisons(snap: dict[str, Any], comparisons: list[dict[str, Any]] 
 def render_markdown(snap: dict[str, Any], comparisons: list[dict[str, Any]] | None = None) -> str:
     lines: list[str] = []
     lines.extend(_render_scope(snap))
+    lines.extend(_render_conclusion(snap))
     lines.extend(_render_plain_summary(snap))
     lines.extend(_render_stage_card(snap))
     lines.extend(_render_reading_card(snap))
