@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import hashlib
 import json
 import re
 import sys
@@ -46,6 +47,7 @@ DEFAULT_VALUATION_YEARS = 10
 VALUATION_MAX_STALE_DAYS = 14
 MIN_NOMINAL_CONSTITUENTS = 20
 SMALL_SAMPLE_UPPER = 99
+SNAPSHOT_SCHEMA_VERSION = 1
 US_INDEX_CODES = frozenset({"SOX", "NDX", "SPX"})
 
 NO_WARNING_NOT_SAFE = "没有预警不等于安全（历史上多数顶部没有宽度预警）"
@@ -107,6 +109,7 @@ CYCLE_DATA_DATE_RE = re.compile(r"数据截至[：:]?\s*(\d{4}-\d{2}-\d{2})")
 CYCLE_ANALYSIS_DATE_RE = re.compile(r"分析日期[：:]\s*(\d{4}-\d{2}-\d{2})")
 CYCLE_TABLE_RE = re.compile(r"<!--\s*cycle-table:start\s*-->(.*?)<!--\s*cycle-table:end\s*-->", re.S)
 REPORT_INPUTS_RE = re.compile(r"<!--\s*regime-inputs:\s*(\{.*?\})\s*-->")
+DRAFT_CONCLUSION_RE = re.compile(r"<!--\s*regime-draft-conclusion:\s*([0-9a-f]{64})\s*-->")
 
 
 class ScopeError(ValueError):
@@ -205,7 +208,7 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
             if nominal < MIN_NOMINAL_CONSTITUENTS:
                 raise ScopeError(
                     f"指数 {entry['name']}（{entry['code']}）名义成分仅 {nominal} 只"
-                    f"（< {MIN_NOMINAL_CONSTITUENTS} 只），样本过小，不适用大盘体检。"
+                    f"（< {MIN_NOMINAL_CONSTITUENTS} 只），样本过小，不适用周期判断。"
                 )
             warnings: list[str] = []
             if entry["type"] in ("板块", "行业"):
@@ -219,7 +222,7 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
     if folded in etfs:
         etf_symbol, target = etfs[folded]
         raise ScopeError(
-            f"{etf_symbol} 是 ETF，不适用大盘体检；请改用对应指数代码 {target}。"
+            f"{etf_symbol} 是 ETF，不适用周期判断；请改用对应指数代码 {target}。"
         )
 
     stock_set = {
@@ -232,11 +235,11 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
     }
     if folded in stock_set:
         raise ScopeError(
-            f"{upper} 是个股，不适用大盘体检；请改用 research-* 或 chain-alpha-position-plan。"
+            f"{upper} 是个股，不适用周期判断；请改用 research-* 或 chain-alpha-position-plan。"
         )
 
     raise ScopeError(
-        f"未登记的代码 {token}：大盘体检只适用于已登记指数（不支持个股、ETF 和自定义小篮子）。"
+        f"未登记的代码 {token}：周期判断只适用于已登记指数（不支持个股、ETF 和自定义小篮子）。"
         "若为个股请改用 research-* 或 chain-alpha-position-plan；"
         "若为 ETF 请改用其跟踪的指数；"
         f"若确为名义成分 ≥ {MIN_NOMINAL_CONSTITUENTS} 只的指数，请先在 "
@@ -1540,7 +1543,7 @@ def build_snapshot(
     return {
         "analysis_date": today.isoformat(),
         "index": {k: v for k, v in entry.items()},
-        "title": f"{entry['name']}（{code}）大盘体检：{regime['cycle_label']}（{today.isoformat()}）",
+        "title": f"{entry['name']}（{code}）周期判断：{regime['cycle_label']}（{today.isoformat()}）",
         "cycle": {
             "state": cycle_info["cycle_state"],
             "label": cycle_info["cycle_label"],
@@ -1678,6 +1681,7 @@ def _render_scope(snap: dict[str, Any]) -> list[str]:
         f"> **分析日期：{snap['analysis_date']}；行情数据截至：{snap['cycle']['data_date']}。**",
         "",
         f"<!-- regime-inputs: {json.dumps(report_inputs(snap), ensure_ascii=False)} -->",
+        f"<!-- regime-draft-conclusion: {conclusion_fingerprint(default_conclusion_lines(snap))} -->",
         "",
         "## 适用范围",
         "",
@@ -1791,6 +1795,43 @@ def default_conclusion_lines(snap: dict[str, Any]) -> list[str]:
         )
 
     return [lead, "", *(f"- {b}" for b in bullets)]
+
+
+def conclusion_fingerprint(lines: list[str]) -> str:
+    """Whitespace-insensitive hash of a ``## 核心结论`` body."""
+    body = "\n".join(" ".join(ln.split()) for ln in lines if ln.strip())
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def is_authored_conclusion(lines: list[str], snap: dict[str, Any], report_text: str = "") -> bool:
+    """True when the conclusion is no longer the script's own draft.
+
+    The draft hash embedded by ``--write`` is authoritative because sub-reports quoted by the
+    draft may change later; reports without the marker compare with a regenerated draft.
+    """
+    if not any(ln.strip() for ln in lines):
+        return False
+    match = DRAFT_CONCLUSION_RE.search(report_text)
+    draft = match.group(1) if match else conclusion_fingerprint(default_conclusion_lines(snap))
+    return conclusion_fingerprint(lines) != draft
+
+
+def snapshot_payload(
+    snap: dict[str, Any],
+    conclusion: list[str] | None = None,
+    *,
+    authored: bool = False,
+) -> dict[str, Any]:
+    """Public JSON form of a snapshot: the readings plus the conclusion readers see and who wrote it."""
+    lines = conclusion if conclusion else default_conclusion_lines(snap)
+    return {
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
+        **snap,
+        "conclusion": {
+            "authored": bool(conclusion) and authored,
+            "lines": [ln for ln in lines if ln.strip()],
+        },
+    }
 
 
 def _render_conclusion(snap: dict[str, Any]) -> list[str]:
@@ -2222,7 +2263,7 @@ def run(argv: list[str] | None = None) -> tuple[str, Path | None]:
     ]
 
     if args.format == "json":
-        payload: dict[str, Any] = dict(snap)
+        payload = snapshot_payload(snap)
         if comparisons:
             payload["comparisons"] = comparisons
         rendered = json.dumps(payload, ensure_ascii=False, indent=2)

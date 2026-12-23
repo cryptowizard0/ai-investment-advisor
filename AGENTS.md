@@ -118,7 +118,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py` - read-only index market-regime synthesis across `monitor-index-cycle`, `monitor-nhnl-bottom`, and the shared 10-year index valuation cache (registry scope gate, 27-cell conflict matrix, price ladder, Markdown/JSON output)
-- `plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_html.py` - self-contained, offline HTML dashboard for `monitor-market-regime` (status banner, scope badges, 3D reading cards, bull/bear shaded price chart with active decision lines, NH-NL breadth sub-chart, 10y valuation sub-chart, 27-cell conflict matrix highlighting the active cell, price ladder, takeaways, and links back to Markdown + sub-reports; `--report` replays the report's own data cutoffs from its `regime-inputs` marker)
+- `plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_html.py` - self-contained, offline HTML dashboard for `monitor-market-regime` (status banner, scope badges, 3D reading cards, bull/bear shaded price chart with active decision lines, NH-NL breadth sub-chart, 10y valuation sub-chart, 27-cell conflict matrix highlighting the active cell, price ladder, takeaways, and links back to Markdown + sub-reports; `--report` replays the report's own data cutoffs from its `regime-inputs` marker; also writes a same-stem snapshot JSON with `conclusion.authored`)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/replay_regime.py` - weekly point-in-time historical replay script reproducing regime rule stats and independent event counts
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
@@ -295,8 +295,9 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，牛熊合一、与当日 md 配对，含全历史牛熊总图与滚动 10 年 P/E 分位图）
   - `output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，一份报告一页，链接回 md）
-  - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（只读大盘体检汇总；仅适用于已登记指数）
+  - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（只读周期判断汇总；仅适用于已登记指数）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，单文件自包含、离线可开，链接回 md 与子报告）
+  - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.json`（快照 JSON，与 HTML 同名成对，供网站发布脚本读取）
   - `output/monitor/monitor-gold-{analysis-type}-{date}.md`
   - `output/monitor/monitor-us-market-{YYYY-MM-DD}.md`
 - Report index: `output/index.md` and `output/index.html`

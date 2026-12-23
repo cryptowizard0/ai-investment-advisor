@@ -1,4 +1,4 @@
-# 大盘体检（`monitor-market-regime`）规则、细则与回放依据
+# 周期判断（`monitor-market-regime`）规则、细则与回放依据
 
 本文件是 `monitor-market-regime` 第一期的规则权威说明，定义七条原则、适用范围、27 种 `cycle × nhnl` 组合、判定细则、关键价位梯子以及历史回放统计与局限。
 

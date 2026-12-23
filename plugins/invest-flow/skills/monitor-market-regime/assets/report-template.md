@@ -1,9 +1,11 @@
-# {INDEX_NAME}（{CODE}）大盘体检：{CYCLE_STATE}（{ANALYSIS_DATE}）
+# {INDEX_NAME}（{CODE}）周期判断：{CYCLE_STATE}（{ANALYSIS_DATE}）
 
 > **分析日期：{ANALYSIS_DATE}；行情数据截至：{CYCLE_DATA_DATE}。**
 
 <!-- regime-inputs: {"analysis_date": …, "as_of": …, "latest_trading_day": …, "nhnl_as_of": …, "week_in_progress": …} -->
 <!-- 上一行由 build_regime.py 自动写入，HTML 速览页据此复现截止日；不要手改或删除。 -->
+<!-- regime-draft-conclusion: {脚本初稿结论的指纹} -->
+<!-- 上一行由 build_regime.py 自动写入，用来判断「核心结论」是否已由 agent 改写；不要手改或删除。 -->
 
 ## 适用范围
 

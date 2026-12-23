@@ -1057,5 +1057,63 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertIn("宽度强提示：", bear_page)
 
 
+class SnapshotJsonTests(unittest.TestCase):
+    def _draft(self, root: Path) -> tuple[Path, list[str]]:
+        cache_root, monitor_dir, _ = _write_ndx_bull_fixture(root, last_ratios=[0.2, 0.2])
+        dirs = ["--cache-root", str(cache_root), "--monitor-dir", str(monitor_dir)]
+        _, md_path = br.run(["--code", "NDX", *dirs, "--analysis-date", "2026-12-18", "--as-of", "2026-12-18", "--write"])
+        assert md_path is not None
+        return md_path, dirs
+
+    def _render(self, md_path: Path, dirs: list[str]) -> tuple[Path, dict]:
+        out = rrh.run(["--report", str(md_path), *dirs])
+        return out, json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+
+    def test_snapshot_shares_stem_and_cutoffs_and_flags_script_draft(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md_path, dirs = self._draft(Path(tmp))
+            out, snap = self._render(md_path, dirs)
+            inputs = br.read_report_inputs(md_path.read_text(encoding="utf-8"))
+            self.assertEqual(snap["schema_version"], br.SNAPSHOT_SCHEMA_VERSION)
+            self.assertEqual(br.report_inputs(snap), inputs)
+            self.assertFalse(snap["conclusion"]["authored"])
+            # Reload path accepts the sidecar.
+            self.assertEqual(rrh.load_snapshot_json(out.with_suffix(".json"))["index"]["code"], "NDX")
+
+    def test_rewritten_conclusion_is_authored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md_path, dirs = self._draft(Path(tmp))
+            text = md_path.read_text(encoding="utf-8")
+            head, tail = text.split("## 核心结论", 1)
+            rest = tail[tail.index("\n## ") :]
+            md_path.write_text(f"{head}## 核心结论\n\n**一句话总结：** 牛市仍在延续。\n{rest}", encoding="utf-8")
+            _, snap = self._render(md_path, dirs)
+            self.assertTrue(snap["conclusion"]["authored"])
+            self.assertEqual(snap["conclusion"]["lines"], ["**一句话总结：** 牛市仍在延续。"])
+
+    def test_draft_marker_survives_later_changes_to_quoted_inputs(self) -> None:
+        snap = {"cycle": {}}
+        text = f"<!-- regime-draft-conclusion: {br.conclusion_fingerprint(['旧初稿'])} -->"
+        self.assertFalse(br.is_authored_conclusion(["旧初稿 "], snap, text))
+        self.assertTrue(br.is_authored_conclusion(["改写后"], snap, text))
+        self.assertFalse(br.is_authored_conclusion([], snap, text))
+
+    def test_html_and_snapshot_always_pair_without_overwriting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md_path, dirs = self._draft(Path(tmp))
+            md_path.with_suffix(".html").write_text("old page without snapshot", encoding="utf-8")
+            out, _ = self._render(md_path, dirs)
+            self.assertEqual(out.name, "monitor-market-regime-NDX-2026-12-18(1).html")
+            self.assertFalse(md_path.with_suffix(".json").exists())
+            again, _ = self._render(md_path, dirs)
+            self.assertEqual(again.name, "monitor-market-regime-NDX-2026-12-18(2).html")
+
+    def test_page_hides_internal_cache_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md_path, dirs = self._draft(Path(tmp))
+            out, _ = self._render(md_path, dirs)
+            self.assertNotIn("output/cache", out.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,9 @@
 ---
 name: monitor-market-regime
-description: "Read-only index market-regime synthesis (只适用于指数，不用于个股、ETF 和自定义小篮子) combining monitor-index-cycle (primary bull/bear state), monitor-nhnl-bottom (auxiliary turning-point breadth prompts), and monitor-index-valuation (shared 10-year valuation cache, display only). Use for 大盘体检, 指数牛熊×宽度×估值汇总, 检查 SOX/NDX/SPX/科创50 当前周期阶段与宽度是否冲突, or generating multi-index regime comparison reports."
+description: "Read-only index market-regime synthesis (只适用于指数，不用于个股、ETF 和自定义小篮子) combining monitor-index-cycle (primary bull/bear state), monitor-nhnl-bottom (auxiliary turning-point breadth prompts), and monitor-index-valuation (shared 10-year valuation cache, display only). Use for 周期判断, 指数牛熊×宽度×估值汇总, 检查 SOX/NDX/SPX/科创50 当前周期阶段与宽度是否冲突, or generating multi-index regime comparison reports."
 ---
 
-# Market Regime Index Synthesis（大盘体检）
+# Market Regime Index Synthesis（周期判断）
 
 **本 skill 只适用于指数**，不适用于个股、ETF 和自定义小篮子。适用性由 `assets/index-registry.json` 决定；未登记代码、ETF、个股与名义成分 < 20 只的篮子一律报错退出并给出替代建议。
 
@@ -19,7 +19,7 @@ description: "Read-only index market-regime synthesis (只适用于指数，不�
 6. **不改作废概率**：待确认反弹的结局概率直接引用 cycle 牛市报告。
 7. **不重算指标**：复用子 skill 函数、解析器与固定缓存。
 
-输出目录：`./output/monitor/`，文件名：`monitor-market-regime-{CODE}-{YYYY-MM-DD}.md` 与 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`（已存在时追加 `(1)`、`(2)`，不覆盖）。
+输出目录：`./output/monitor/`，文件名：`monitor-market-regime-{CODE}-{YYYY-MM-DD}.md` 与 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`；渲染 HTML 时同时写出同名快照 `.json`（已存在时追加 `(1)`、`(2)`，不覆盖）。
 
 ## Workflow
 
@@ -72,6 +72,8 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
   --report output/monitor/monitor-market-regime-SOX-2026-12-22.md
 ```
 
+- 同一次运行会写出与 HTML **同名**的快照 JSON（如 `…-SOX-2026-12-22(1).html` 配 `…-SOX-2026-12-22(1).json`），内容与 `build_regime.py --format json` 同结构，截止日与该页面一致，供网站发布等下游程序读取，不必从 HTML 反解析。`conclusion.authored` 标明页面上的「核心结论」是否已由 agent 改写；仍是脚本初稿时为 `false`。
+
 - `--report` 模式按报告头部隐藏标记 `<!-- regime-inputs: … -->`（无标记的旧报告退回 `行情数据截至`）钉住原报告的行情 / 宽度截止日重建快照，缓存后续更新也不会让 HTML 与所链 `.md` 结论错位；显式传入的 `--as-of` 等参数优先。
 - 也支持直接传 `--code SOX` 或 `--snapshot-json <path>`；此时自动链接同日、同行情截止日的 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（取最新修订版）。缺数据时显示「无数据」占位，且不挂该维度的子报告链接；子报告链接只取分析日及之前的文件。
 - HTML 只覆盖单一指数：顶部先展示三维读数卡（突出周期主判定与 10 年估值分位），紧接说明框顶部醒目展示 AI 撰写的「核心结论」（自动读取报告 `## 核心结论` 段落），下方精简配齐周期主动作与裁决线、分层宽度辅助提示（仅强宽度信号高亮，状态说明/待观察/未验证保持低对比）、估值分位说明及精简展开的待确认反弹结局概率（长历史背景收纳为次级展开，不暴露 `.md` 文件名）；随后为直接展开且零内部术语（不出现 `monitor-index-cycle` 等 skill 名）的白话速读、全宽价格主图与 10 年 TTM P/E 估值分位图、关键价位梯子与下次复查条件、独立的「宽度辅助参考（NH-NL）」区块（简述数据条 + 周比率图 + 非点位触发条件），27 格冲突矩阵（含当前格冲突解读）默认折叠收纳至页面底部附录；多指数对照只在 Markdown（`build_regime.py --compare`）中输出。
@@ -86,6 +88,7 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
 - [ ] nhnl 与 cycle 不在同一周时标「过期」且未判冲突；脚本与复核状态不一致时两者都列出并按复核判断。
 - [ ] 估值仅展示 10 年分位与失真提示（盈利周期股固定提醒），未影响结论或动作。
 - [ ] 已由 AI 撰写/润色 `## 核心结论`（一句话直答当前所处阶段与粗略概率/核心动作 + 2–3 条关键锚点，无 `.md` 文件名引用），并在 HTML 说明框顶部醒目展示。
+- [ ] 快照 JSON 与 HTML 同名成对，`conclusion.authored` 为 `true`。
 - [ ] 已写入 `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md` 与 `.html`（未覆盖旧文件，HTML 自包含且链接可打开）。
 
 ## Output Requirements

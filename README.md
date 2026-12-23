@@ -374,7 +374,7 @@ The output root is limited to these three topic directories, `cache/`, and the t
 
 Within each series folder, report files are distinguished by skill prefixes (e.g. `chain-alpha-industry-analysis-...`, `research-fundamentals-...`, `monitor-us-market-...`, etc.). Normal duplicate handling still applies using `(1)`, `(2)` suffixes.
 
-Report generators avoid overwriting and append numbered suffixes such as `(1)` and `(2)` when a dated report filename already exists; all four index monitor skills (`monitor-index-cycle`, `monitor-nhnl-bottom`, `monitor-index-valuation`, `monitor-market-regime`) follow the unified `{CODE}-{YYYY-MM-DD}` naming convention. `monitor-index-cycle`, `monitor-nhnl-bottom`, and `monitor-market-regime` also output companion offline chart-backed HTML dashboards under `output/monitor/` that link back to their Markdown reports.
+Report generators avoid overwriting and append numbered suffixes such as `(1)` and `(2)` when a dated report filename already exists; all four index monitor skills (`monitor-index-cycle`, `monitor-nhnl-bottom`, `monitor-index-valuation`, `monitor-market-regime`) follow the unified `{CODE}-{YYYY-MM-DD}` naming convention. `monitor-index-cycle`, `monitor-nhnl-bottom`, and `monitor-market-regime` also output companion offline chart-backed HTML dashboards under `output/monitor/` that link back to their Markdown reports; each `monitor-market-regime` page also gets a same-stem snapshot `.json` for downstream publishing.
 
 The generated HTML reader remains available as a legacy fallback through the UTF-8 report server:
 

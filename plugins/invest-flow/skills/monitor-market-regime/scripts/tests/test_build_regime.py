@@ -447,7 +447,7 @@ class IntegrationSnapshotTests(unittest.TestCase):
                     _write_nhnl_report(monitor_dir / "monitor-nhnl-bottom-SOX-2026-12-18.md", verdict_heading="P1 — 宽度投降")
                     self._populate_pe_series(cache_root / "index-valuation" / "SOX-pe.csv", end_pe=99.0)
                     snap = br.build_snapshot("SOX", cache_root=cache_root, monitor_dir=monitor_dir, analysis_date=date(2026, 12, 18))
-                    self.assertIn(f"大盘体检：{expected_label}（2026-12-18）", snap["title"])
+                    self.assertIn(f"周期判断：{expected_label}（2026-12-18）", snap["title"])
                     self.assertEqual(snap["regime"]["cycle_label"], expected_label)
 
     def test_missing_breadth_runs_cleanly_without_conflict(self) -> None:
