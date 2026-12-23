@@ -926,13 +926,14 @@ class ReviewRegressionTests(unittest.TestCase):
             weak_page = out_weak.read_text(encoding="utf-8")
 
             # Primary cycle action separated from auxiliary breadth strip + valuation percentile strip;
-            # AI conclusion callout sits at the top of .verdict, pending odds are expanded directly
-            # (not in <details>), and neither exposes raw .md filenames.
+            # AI conclusion callout sits at the top of .verdict, pending odds are shown directly
+            # in a div (not collapsed), and neither exposes raw .md filenames.
             verdict_start = weak_page.index('<div class="verdict ')
             verdict_end = weak_page.index("<h3>一分钟白话速读</h3>", verdict_start)
             verdict_html = weak_page[verdict_start:verdict_end]
             self.assertIn('<div class="ai-conclusion">', verdict_html)
-            self.assertIn("一句话核心结论", verdict_html)
+            self.assertIn('<span class="conclusion-badge">核心结论</span>', verdict_html)
+            self.assertNotIn("一句话核心结论", verdict_html)
             self.assertLess(verdict_html.index('class="ai-conclusion"'), verdict_html.index('class="verdict-action"'))
             self.assertIn("按周期：按反弹观察，控制仓位，不提前称牛市", verdict_html)
             self.assertIn('class="aux-strip subtle"', verdict_html)
@@ -941,7 +942,7 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertNotIn("宽度强提示", verdict_html)
             self.assertIn("宽度辅助：", verdict_html)
             self.assertIn('<div class="odds-box">', verdict_html)
-            self.assertNotIn("<details", verdict_html)
+            self.assertNotIn('<details class="odds-box"', verdict_html)
             self.assertNotIn(".md", verdict_html)
 
             # Custom AI-authored ## 核心结论 in Markdown flows straight into .ai-conclusion
@@ -985,11 +986,14 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertLess(weak_page.index("估值副图"), weak_page.index("关键价位梯子"))
             self.assertLess(weak_page.index("关键价位梯子"), weak_page.index("宽度辅助参考（NH-NL）"))
             self.assertLess(weak_page.index("宽度辅助参考（NH-NL）"), weak_page.index("冲突规则矩阵（27 格全定义）"))
-            # One-minute takeaways are rendered expanded (no <details> folding)
+            # One-minute takeaways are rendered expanded (no <details> folding) and free of internal skill IDs
             tk_start = weak_page.index('<ol class="takeaways">')
             tk_end = weak_page.index("</ol>", tk_start)
-            self.assertNotIn("<details", weak_page[tk_start:tk_end])
-            self.assertIn('class="tk-head"', weak_page[tk_start:tk_end])
+            tk_html = weak_page[tk_start:tk_end]
+            self.assertNotIn("<details", tk_html)
+            self.assertIn('class="tk-head"', tk_html)
+            self.assertNotIn("monitor-index-cycle", tk_html)
+            self.assertNotIn("monitor-nhnl-bottom", tk_html)
             # No loud ratio meter needle inside the compact breadth card
             self.assertNotIn("meter-needle", weak_page)
 

@@ -1797,43 +1797,110 @@ def _render_conclusion(snap: dict[str, Any]) -> list[str]:
     return ["", "## 核心结论", "", *default_conclusion_lines(snap)]
 
 
+PLAIN_NHNL_MEANING = {
+    "P0": "成分股连续多周无人创新高且新低冒头，内部走弱",
+    "P1": "大批成分股跌破 52 周新低，出现恐慌抛压",
+    "P2": "恐慌抛压暂缓，但尚未走出确认反转结构",
+    "P3": "指数探底但创新低个股明显减少，出现底背离苗头",
+    "P4": "底背离后短期宽度回暖，出现试探性转强信号",
+    "P5": "大面积成分股创出 52 周新高，上涨获内部宽度共振",
+    "P6": "多数成分股仍在回调休整，尚未形成大面积创新高",
+    "PX": "新高与新低双双枯竭，处于方向选择前的观望期",
+    "NEUTRAL": "成分股新高新低整体均衡，无明显偏强或偏弱信号",
+}
+
+
+def _valuation_band_word(pct: float) -> str:
+    if pct > 90.0:
+        return "极端偏高"
+    if pct >= 70.0:
+        return "偏高"
+    if pct >= 30.0:
+        return "中性"
+    return "偏低"
+
+
 def plain_summary_items(snap: dict[str, Any]) -> list[str]:
-    """The 4 one-minute takeaways as Markdown list-item bodies (no numbering)."""
+    """The 4 one-minute plain-language takeaways (no internal skill names or raw jargon)."""
     cyc, nhnl, val, reg = snap["cycle"], snap["nhnl"], snap["valuation"], snap["regime"]
-    latest_close = float(cyc["current"]["latest_close"])
-    p_head = _prompt_headline(reg)
-    if not nhnl["available"]:
-        b_summary = "当前没有宽度数据，不判冲突。"
-    elif not nhnl["conflict_evaluated"]:
-        b_summary = f"宽度数据过期（{nhnl['skip_reason']}），不判冲突。"
-    elif nhnl["override_mismatch"]:
-        same_text = "两种状态结论相同。" if nhnl["script_same_conclusion"] else "按复核状态判断。"
-        b_summary = f"脚本判定 {nhnl['script_state']}、人工复核 {nhnl['reviewed_state']}，当前结论：{p_head}。{same_text}"
-    else:
-        b_summary = f"宽度状态 {nhnl['reviewed_state']}，当前结论：{p_head}。"
+    cur = cyc["current"]
+    latest_close = float(cur["latest_close"])
+    state = cyc["state"]
 
-    action_detail = f"裁决线：{reg['decision_line']}。"
-    if reg.get("safety_note"):
-        action_detail += reg["safety_note"] + "。"
-    if reg.get("week_in_progress_note"):
-        action_detail += reg["week_in_progress_note"]
-
-    if val["available"]:
-        pct_text = f"{val['percentile']:.1f}%" if val["percentile"] is not None else "样本不足"
-        val_line = (
-            f"**估值 TTM P/E {val['latest_pe']:.1f} 倍（{val['window_label']}分位 {pct_text}）。** "
-            "仅展示，不改变结论或动作。"
-            + (f" {val['cyclical_note']}" if val["cyclical_note"] else "")
+    # 1. Cycle in plain language
+    if state == "pending":
+        days = (cc.parse_date(cyc["data_date"]) - cc.parse_date(str(cur["start_date"]))).days
+        cyc_line = (
+            f"**周期：{reg['cycle_label']}（第 {days} 天）。** "
+            f"最新收盘 {latest_close:,.2f}（{cyc['data_date']}），已从低点涨超 20%，"
+            "但未突破前高或满半年，暂不按正式牛市算。"
+        )
+    elif state == "bull":
+        rev_line = float(cur["reverse_line"])
+        rev_pct = _format_pct((rev_line / latest_close - 1.0) * 100.0)
+        cyc_line = (
+            f"**周期：{reg['cycle_label']}。** "
+            f"最新收盘 {latest_close:,.2f}（{cyc['data_date']}），"
+            f"守住熊市确认线 {rev_line:,.2f}（{rev_pct}）前维持牛市定性。"
         )
     else:
-        val_line = "**估值暂无缓存数据。** 估值仅展示，不影响结论或动作。"
+        rev_line = float(cur["reverse_line"])
+        rev_pct = _format_pct((rev_line / latest_close - 1.0) * 100.0)
+        cyc_line = (
+            f"**周期：{reg['cycle_label']}。** "
+            f"最新收盘 {latest_close:,.2f}（{cyc['data_date']}），"
+            f"站上牛市确认线 {rev_line:,.2f}（{rev_pct}）前仍按熊市防守。"
+        )
 
-    return [
-        f"**周期定性：{reg['cycle_label']}。** 最新收盘 {latest_close:,.2f}（{cyc['data_date']}），完全以 `monitor-index-cycle` 判定为准，不被宽度或估值改写。",
-        f"**宽度提示：{p_head}。** {b_summary}",
-        f"**按规矩：{reg['action']}。** {action_detail}",
-        val_line,
-    ]
+    # 2. Breadth in plain language
+    p_head = _prompt_headline(reg)
+    if not nhnl["available"]:
+        b_summary = "暂无成分股宽度数据，本次不判冲突。"
+    elif not nhnl["conflict_evaluated"]:
+        b_summary = "宽度数据与行情不在同一周，已跳过冲突判定。"
+    else:
+        rev = str(nhnl["reviewed_state"])
+        plain_meaning = PLAIN_NHNL_MEANING.get(rev, SHORT_STATE_NAMES.get(rev, rev))
+        if nhnl["override_mismatch"]:
+            same_text = "（人工复核与脚本结论一致）" if nhnl["script_same_conclusion"] else "（以人工复核为准）"
+            b_summary = f"{plain_meaning}{same_text}。"
+        else:
+            b_summary = f"{plain_meaning}。"
+    breadth_line = f"**宽度：{p_head}。** {b_summary}"
+
+    # 3. Action & concrete decision levels
+    if state == "pending":
+        v = float(cur["void_line"])
+        s = float(cur["settle_line"])
+        level_detail = (
+            f"跌破 {v:,.2f}（{_format_pct((v / latest_close - 1.0) * 100.0)}）反弹作废，"
+            f"突破 {s:,.2f}（{_format_pct((s / latest_close - 1.0) * 100.0)}）确认转牛。"
+        )
+    elif state == "bull":
+        r = float(cur["reverse_line"])
+        level_detail = f"收盘跌破 {r:,.2f}（{_format_pct((r / latest_close - 1.0) * 100.0)}）确认转熊。"
+    else:
+        r = float(cur["reverse_line"])
+        level_detail = f"收盘突破 {r:,.2f}（{_format_pct((r / latest_close - 1.0) * 100.0)}）进入反弹观察。"
+    if reg.get("safety_note"):
+        level_detail += "没有预警不等于安全。"
+    if reg.get("week_in_progress_note"):
+        level_detail += "本周尚未收盘，暂不计入两周确认。"
+    action_line = f"**动作：{reg['action']}。** {level_detail}"
+
+    # 4. Valuation in plain language
+    if val["available"]:
+        if val["percentile"] is not None:
+            band = _valuation_band_word(float(val["percentile"]))
+            val_head = f"**估值：P/E {val['latest_pe']:.1f} 倍，处于{val['window_label']} {val['percentile']:.1f}% 分位（{band}）。**"
+        else:
+            val_head = f"**估值：P/E {val['latest_pe']:.1f} 倍（样本不足，暂不给分位）。**"
+        cyc_hint = "周期行业需防盈利下滑把 P/E 被动推高。" if val.get("cyclical_earnings") else ""
+        val_line = f"{val_head} 仅作贵贱参考，不改变上方操作。{cyc_hint}"
+    else:
+        val_line = "**估值：暂无数据。** 估值仅作参考，不影响上方结论或操作。"
+
+    return [cyc_line, breadth_line, action_line, val_line]
 
 
 def _render_plain_summary(snap: dict[str, Any]) -> list[str]:

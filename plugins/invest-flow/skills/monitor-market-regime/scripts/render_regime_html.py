@@ -1135,27 +1135,31 @@ def _percentile_band_label(pct: float) -> str:
 
 
 def _render_odds_blocks(raw_text: str) -> str:
-    """Format multi-line Markdown prose/bullets from cycle odds into clean HTML paragraphs and lists."""
-    blocks: list[str] = []
-    bullets: list[str] = []
-
-    def _flush_bullets() -> None:
-        if bullets:
-            items = "".join(f"<li>{inline_md(b)}</li>" for b in bullets)
-            blocks.append(f'<ul class="odds-list">{items}</ul>')
-            bullets.clear()
+    """Keep odds-box concise: show headline/key-tracker lines directly, tuck lengthy backstory into a small toggle."""
+    lead_lines: list[str] = []
+    extra_bullets: list[str] = []
 
     for line in raw_text.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.startswith("- "):
-            bullets.append(stripped[2:].strip())
+            item = stripped[2:].strip()
+            if item.startswith("**跟踪项") or item.startswith("跟踪项"):
+                lead_lines.append(item)
+            else:
+                extra_bullets.append(item)
         else:
-            _flush_bullets()
-            blocks.append(f'<p class="odds-p">{inline_md(stripped)}</p>')
-    _flush_bullets()
-    return "".join(blocks)
+            lead_lines.append(re.sub(r"[。；]?\s*依据如下[：:]\s*$", "。", stripped))
+
+    parts = [f'<p class="odds-p">{inline_md(p)}</p>' for p in lead_lines]
+    if extra_bullets:
+        items = "".join(f"<li>{inline_md(b)}</li>" for b in extra_bullets)
+        parts.append(
+            f'<details class="odds-more"><summary>查看历史对照与统计依据（{len(extra_bullets)} 条）</summary>'
+            f'<ul class="odds-list">{items}</ul></details>'
+        )
+    return "".join(parts)
 
 
 def _render_valuation_strip(val: dict[str, Any]) -> str:
@@ -1163,22 +1167,22 @@ def _render_valuation_strip(val: dict[str, Any]) -> str:
     if not val["available"]:
         return (
             f'<div class="aux-strip val-strip">{icon("dash", 14)}'
-            '<span><strong>估值分位：</strong>暂无估值数据 · 仅展示，不影响结论或动作</span></div>'
+            '<span><strong>估值分位：</strong>暂无数据 · 仅作参考，不改结论</span></div>'
         )
-    pe_str = f'TTM P/E {val["latest_pe"]:.1f}x'
+    pe_str = f'P/E {val["latest_pe"]:.1f}x'
     pct = val.get("percentile")
     quantiles = val.get("quantiles") or {}
     if pct is not None:
         band = _percentile_band_label(float(pct))
-        med_seg = f'，{val["window_label"]}中位 {quantiles["p50"]:.1f}x' if "p50" in quantiles else ""
-        pos_text = f'处于 {val["window_label"]} <strong>{float(pct):.1f}% 分位</strong>（{band}{med_seg}）'
+        med_seg = f'，中位 {quantiles["p50"]:.1f}x' if "p50" in quantiles else ""
+        pos_text = f'{val["window_label"]} <strong>{float(pct):.1f}% 分位</strong>（{band}{med_seg}）'
     else:
-        pos_text = f'{val["window_label"]}样本不足，暂不给分位'
-    stale_seg = " · 估值数据已过期（仍展示）" if val.get("freshness") == "过期" else ""
-    cyc_seg = "；盈利周期股 P/E 分位存在失真可能" if val.get("cyclical_earnings") else ""
+        pos_text = f'{val["window_label"]}样本不足'
+    stale_seg = " · 数据已过期" if val.get("freshness") == "过期" else ""
+    cyc_seg = "（周期股需防盈利拐头）" if val.get("cyclical_earnings") else ""
     return (
         f'<div class="aux-strip val-strip">{icon("chart", 14)}'
-        f'<span><strong>估值分位：</strong>{esc(pe_str)}，{pos_text} · 仅展示，不调整结论或动作'
+        f'<span><strong>估值分位：</strong>{esc(pe_str)} · {pos_text} · 仅展示，不改结论'
         f'{esc(cyc_seg)}{esc(stale_seg)}</span></div>'
     )
 
@@ -1210,7 +1214,7 @@ def _render_conclusion_callout(lines: list[str]) -> str:
     )
     return (
         '<div class="ai-conclusion">'
-        '<div class="conclusion-head"><span class="conclusion-badge">一句话核心结论</span></div>'
+        '<div class="conclusion-head"><span class="conclusion-badge">核心结论</span></div>'
         f"{lead_html}{bullets_html}"
         "</div>"
     )
@@ -1315,8 +1319,7 @@ def _render_status_banner(snap: dict[str, Any], conclusion_lines: list[str] | No
       <div class="verdict-title">{esc(reg["cycle_label"])}<span class="owner-tag">cycle 定牛熊</span></div>
     </div>
     {conclusion_html}
-    <div class="verdict-action">按周期：{esc(primary_action)}</div>
-    <div class="verdict-sub">裁决线：<strong>{esc(decision_line)}</strong></div>
+    <div class="verdict-action">按周期：{esc(primary_action)}<span class="action-sep"> · </span><span class="action-line">裁决线：<strong>{esc(decision_line)}</strong></span></div>
     <div class="verdict-strips">
       {aux_strip}
       {val_strip}
@@ -1435,13 +1438,24 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
     return f'<div class="cards">{cyc_card}{nhnl_card}{val_card}</div>'
 
 
+SKILL_ID_RE = re.compile(r"`?(?:monitor-index-cycle|monitor-nhnl-bottom|monitor-index-valuation|monitor-market-regime)`?")
+
+
+def _sanitize_reader_text(text: str) -> str:
+    cleaned = SKILL_ID_RE.sub("价格周期规则", text)
+    cleaned = re.sub(r"`?[\w.-]+\.(?:md|csv|json)`?", "", cleaned)
+    return cleaned.strip()
+
+
 def _render_takeaways(takeaways: list[tuple[str, str]]) -> str:
     items: list[str] = []
     for i, (head, detail) in enumerate(takeaways, 1):
-        detail_html = f'<p class="tk-detail">{inline_md(detail)}</p>' if detail else ""
+        clean_head = _sanitize_reader_text(head)
+        clean_detail = _sanitize_reader_text(detail) if detail else ""
+        detail_html = f'<p class="tk-detail">{inline_md(clean_detail)}</p>' if clean_detail else ""
         items.append(
             f'<li><span class="num">{i}</span>'
-            f'<div class="tk-body"><div class="tk-head">{inline_md(head)}</div>{detail_html}</div></li>'
+            f'<div class="tk-body"><div class="tk-head">{inline_md(clean_head)}</div>{detail_html}</div></li>'
         )
     return f'<h3>一分钟白话速读</h3><ol class="takeaways">{"".join(items)}</ol>'
 
@@ -1810,9 +1824,10 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .conclusion-lead{margin:0;font-size:15.5px;line-height:1.65;color:var(--text)}
 .conclusion-list{margin:8px 0 0;padding-left:18px;display:grid;gap:4px;font-size:13.5px;line-height:1.55;color:var(--muted)}
 .conclusion-list strong{color:var(--text)}
-.verdict-action{margin-top:6px;font-size:15px;font-weight:650}
-.verdict-sub{margin-top:2px;font-size:14px;color:var(--muted)}.verdict-sub strong{color:var(--text)}
-.verdict-strips{display:grid;gap:6px;margin-top:10px}
+.verdict-action{margin-top:6px;font-size:14.5px;font-weight:650;line-height:1.5}
+.action-sep{color:var(--muted);font-weight:400}
+.action-line{font-weight:500;color:var(--muted)}.action-line strong{color:var(--text)}
+.verdict-strips{display:grid;gap:6px;margin-top:8px}
 .aux-strip{padding:7px 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--muted);display:flex;align-items:flex-start;gap:6px;line-height:1.5}
 .aux-strip strong{color:var(--text)}
 .aux-strip.val-strip{border-color:color-mix(in srgb,var(--val) 32%,var(--line));background:color-mix(in srgb,var(--val) 5%,var(--surface));color:var(--muted)}
@@ -1827,11 +1842,13 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .aux-strip.muted{border-color:transparent;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--muted)}
 .banner-note{margin:6px 0 0;font-size:13px;color:var(--muted);display:flex;align-items:flex-start;gap:6px}
 .banner-note.warn-text{color:var(--warn-ink);font-weight:500}
-.odds-box{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}
-.odds-title{font-weight:650;color:var(--text);margin-bottom:6px}
-.odds-body{display:grid;gap:4px}
-.odds-p{margin:2px 0;color:var(--text);line-height:1.55}
-.odds-list{margin:2px 0 4px;padding-left:18px;display:grid;gap:3px;line-height:1.55}
+.odds-box{margin-top:8px;padding:9px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}
+.odds-title{font-weight:650;color:var(--text);margin-bottom:4px}
+.odds-body{display:grid;gap:3px}
+.odds-p{margin:1px 0;color:var(--text);line-height:1.5}
+.odds-more{margin-top:4px;font-size:12.5px;color:var(--muted)}
+.odds-more>summary{cursor:pointer;color:var(--bull);font-weight:500}
+.odds-list{margin:6px 0 2px;padding-left:18px;display:grid;gap:3px;line-height:1.5;color:var(--muted)}
 .cards{display:grid;grid-template-columns:1.25fr 1fr 1.15fr;gap:12px;margin:14px 0}
 .card{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
 .card-primary{background:var(--surface);border-left:4px solid var(--bull)}
@@ -1855,12 +1872,12 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .card-foot{margin-top:auto;padding-top:8px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .card-links a{color:var(--bull);text-decoration:none}.card-links a:hover{text-decoration:underline}
 h3{font-size:16px;margin:22px 0 10px}
-.takeaways{list-style:none;padding:0;margin:0;display:grid;gap:10px}
-.takeaways li{display:flex;gap:10px;align-items:flex-start}
-.num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--text);color:var(--surface);font-size:12px;display:flex;align-items:center;justify-content:center;margin-top:2px}
+.takeaways{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.takeaways li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-alt)}
+.num{flex:none;width:21px;height:21px;border-radius:50%;background:var(--text);color:var(--surface);font-size:11.5px;display:flex;align-items:center;justify-content:center;margin-top:1px}
 .tk-body{flex:1;min-width:0}
-.tk-head{font-weight:600;line-height:1.5}
-.tk-detail{margin:2px 0 0;color:var(--muted);font-size:14px;line-height:1.55}
+.tk-head{font-weight:650;font-size:14px;line-height:1.45}
+.tk-detail{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.5}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;padding:1px 4px;border-radius:4px;background:var(--surface-alt);border:1px solid var(--line)}
 .charts{display:grid;gap:14px}
 .aux-chart-wrap .chart{background:var(--surface-alt)}
@@ -1953,7 +1970,7 @@ tr.ladder-latest td{background:color-mix(in srgb,var(--bull) 8%,transparent)}
 .bullet-list li.muted{color:var(--muted);list-style:none;margin-left:-18px}
 #tip{position:fixed;pointer-events:none;z-index:9;display:none;max-width:260px;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);box-shadow:0 4px 16px rgba(0,0,0,.15);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}
 footer{margin-top:24px;color:var(--muted);font-size:13px}
-@media (max-width:860px){.cards{grid-template-columns:1fr}.nhnl-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:860px){.cards{grid-template-columns:1fr}.takeaways{grid-template-columns:1fr}.nhnl-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:520px){.nhnl-summary{grid-template-columns:1fr}}
 @media (max-width:640px){.panel{padding:16px}.links{justify-content:flex-start}}
 """
