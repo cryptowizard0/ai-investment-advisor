@@ -295,7 +295,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-index-cycle-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，牛熊合一、与当日 md 配对，含全历史牛熊总图与滚动 10 年 P/E 分位图）
   - `output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.md`
   - `output/monitor/monitor-nhnl-bottom-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，一份报告一页，链接回 md）
-  - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（只读大盘体检汇总；仅适用于已登记指数）
+  - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（只读周期判断汇总；仅适用于已登记指数）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，单文件自包含、离线可开，链接回 md 与子报告）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.json`（快照 JSON，与 HTML 同名成对，供网站发布脚本读取）
   - `output/monitor/monitor-gold-{analysis-type}-{date}.md`

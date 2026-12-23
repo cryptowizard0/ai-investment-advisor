@@ -1,9 +1,9 @@
 ---
 name: monitor-market-regime
-description: "Read-only index market-regime synthesis (只适用于指数，不用于个股、ETF 和自定义小篮子) combining monitor-index-cycle (primary bull/bear state), monitor-nhnl-bottom (auxiliary turning-point breadth prompts), and monitor-index-valuation (shared 10-year valuation cache, display only). Use for 大盘体检, 指数牛熊×宽度×估值汇总, 检查 SOX/NDX/SPX/科创50 当前周期阶段与宽度是否冲突, or generating multi-index regime comparison reports."
+description: "Read-only index market-regime synthesis (只适用于指数，不用于个股、ETF 和自定义小篮子) combining monitor-index-cycle (primary bull/bear state), monitor-nhnl-bottom (auxiliary turning-point breadth prompts), and monitor-index-valuation (shared 10-year valuation cache, display only). Use for 周期判断, 指数牛熊×宽度×估值汇总, 检查 SOX/NDX/SPX/科创50 当前周期阶段与宽度是否冲突, or generating multi-index regime comparison reports."
 ---
 
-# Market Regime Index Synthesis（大盘体检）
+# Market Regime Index Synthesis（周期判断）
 
 **本 skill 只适用于指数**，不适用于个股、ETF 和自定义小篮子。适用性由 `assets/index-registry.json` 决定；未登记代码、ETF、个股与名义成分 < 20 只的篮子一律报错退出并给出替代建议。
 

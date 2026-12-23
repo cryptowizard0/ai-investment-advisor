@@ -208,7 +208,7 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
             if nominal < MIN_NOMINAL_CONSTITUENTS:
                 raise ScopeError(
                     f"指数 {entry['name']}（{entry['code']}）名义成分仅 {nominal} 只"
-                    f"（< {MIN_NOMINAL_CONSTITUENTS} 只），样本过小，不适用大盘体检。"
+                    f"（< {MIN_NOMINAL_CONSTITUENTS} 只），样本过小，不适用周期判断。"
                 )
             warnings: list[str] = []
             if entry["type"] in ("板块", "行业"):
@@ -222,7 +222,7 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
     if folded in etfs:
         etf_symbol, target = etfs[folded]
         raise ScopeError(
-            f"{etf_symbol} 是 ETF，不适用大盘体检；请改用对应指数代码 {target}。"
+            f"{etf_symbol} 是 ETF，不适用周期判断；请改用对应指数代码 {target}。"
         )
 
     stock_set = {
@@ -235,11 +235,11 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
     }
     if folded in stock_set:
         raise ScopeError(
-            f"{upper} 是个股，不适用大盘体检；请改用 research-* 或 chain-alpha-position-plan。"
+            f"{upper} 是个股，不适用周期判断；请改用 research-* 或 chain-alpha-position-plan。"
         )
 
     raise ScopeError(
-        f"未登记的代码 {token}：大盘体检只适用于已登记指数（不支持个股、ETF 和自定义小篮子）。"
+        f"未登记的代码 {token}：周期判断只适用于已登记指数（不支持个股、ETF 和自定义小篮子）。"
         "若为个股请改用 research-* 或 chain-alpha-position-plan；"
         "若为 ETF 请改用其跟踪的指数；"
         f"若确为名义成分 ≥ {MIN_NOMINAL_CONSTITUENTS} 只的指数，请先在 "
@@ -1543,7 +1543,7 @@ def build_snapshot(
     return {
         "analysis_date": today.isoformat(),
         "index": {k: v for k, v in entry.items()},
-        "title": f"{entry['name']}（{code}）大盘体检：{regime['cycle_label']}（{today.isoformat()}）",
+        "title": f"{entry['name']}（{code}）周期判断：{regime['cycle_label']}（{today.isoformat()}）",
         "cycle": {
             "state": cycle_info["cycle_state"],
             "label": cycle_info["cycle_label"],

@@ -308,7 +308,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 | `monitor-index-cycle` | 每个交易日做轻量检查 | 状态变化或定期复核时生成完整报告 | 价格层牛熊周期主判断：用收盘价 ±20% 反转与 180 天失败反弹作废规则维护指数牛熊周期表，按 `{CODE}-{YYYY-MM-DD}` 输出牛熊报告与合体 HTML 速览页（含全历史牛熊总图与滚动 10 年 P/E 分位图）。 |
 | `monitor-index-valuation` | 每月 | 指数涨跌至少 ±5%、成分调整或盈利口径重大变化 | 生成指数估值价格敏感性表（默认 10 年分位，与 `monitor-index-cycle` 统一），支持基准点位对照、单口径一致性与按资产属性选用第二把尺。 |
 | `monitor-nhnl-bottom` | 每周轻量检查 | 急跌、放量恐慌或判断顶底拐点时 | 252 日 NH-NL 宽度状态机（辅助 `monitor-index-cycle` 观察顶部掉队预警与底部拐点），内置 SOX/NDX 预设，每次同步输出 HTML 速览页。 |
-| `monitor-market-regime` | 周期或周宽度更新后 | 状态变化、冲突复核或多指数对照 | 仅适用于指数的只读大盘体检汇总：串联 `monitor-index-cycle`（定牛熊）、`monitor-nhnl-bottom`（提示拐点）与 10 年估值缓存（仅展示），内置指数登记表、27 种冲突规则、关键价位梯子、历史回放脚本，并同步输出离线单文件 HTML 速览页（链接回 md 与子报告）。 |
+| `monitor-market-regime` | 周期或周宽度更新后 | 状态变化、冲突复核或多指数对照 | 仅适用于指数的只读周期判断汇总：串联 `monitor-index-cycle`（定牛熊）、`monitor-nhnl-bottom`（提示拐点）与 10 年估值缓存（仅展示），内置指数登记表、27 种冲突规则、关键价位梯子、历史回放脚本，并同步输出离线单文件 HTML 速览页（链接回 md 与子报告）。 |
 | `monitor-gold` | 每周 | FOMC、CPI、实际利率、地缘政治或异常价格事件 | 分析黄金趋势、泡沫风险和宏观驱动。 |
 | `monitor-chain-alpha-delivery` | 每次季度财报后 | 重大订单、产能、客户、指引或竞争结构变化 | 跟踪营收/利润兑现，回灌 Chain Alpha 档位，并可重新触发 `chain-alpha-position-plan`。 |
 
@@ -331,7 +331,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 使用 invest-flow:monitor-index-valuation 生成科创 50 估值敏感性表
 使用 invest-flow:monitor-index-cycle 更新 SOX 牛熊周期表
 使用 invest-flow:monitor-nhnl-bottom 查看 SOX 宽度状态机
-使用 invest-flow:monitor-market-regime 给 SOX 和 NDX 做大盘体检
+使用 invest-flow:monitor-market-regime 给 SOX 和 NDX 做周期判断
 使用 invest-flow:chain-alpha-position-plan 为 NVDA 制定入场决策、仓位上限、买入区间与分批计划
 使用 invest-flow:research-earnings 解读 NVIDIA 最新财报
 使用 invest-flow:output-report-index 更新 output 报告索引

@@ -166,7 +166,7 @@ def load_snapshot_json(path: Path) -> dict[str, Any]:
     missing = [key for key in required if not isinstance(payload, dict) or key not in payload]
     if missing or not isinstance(payload.get("index"), dict) or "code" not in payload["index"]:
         raise ValueError(
-            f"{path} 不是 build_regime.py --format json 输出的体检快照"
+            f"{path} 不是 build_regime.py --format json 输出的周期判断快照"
             f"（缺少字段：{', '.join(missing) or 'index.code'}）。"
         )
     # Multi-index comparison rows stay in the Markdown report; the dashboard covers one index.
@@ -1761,16 +1761,16 @@ def render_page(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(idx["name"])}（{esc(idx["code"])}）大盘体检速览 {esc(snap["analysis_date"])}</title>
+<title>{esc(idx["name"])}（{esc(idx["code"])}）周期判断速览 {esc(snap["analysis_date"])}</title>
 <style>{CSS}</style>
 </head>
 <body>
 <main>
-  <p class="eyebrow">大盘体检速览 · cycle 定牛熊 · NH-NL 辅助提示拐点 · 估值仅展示 · 不打分</p>
+  <p class="eyebrow">周期判断速览 · cycle 定牛熊 · NH-NL 辅助提示拐点 · 估值仅展示 · 不打分</p>
   <section class="panel">
     <header class="panel-head">
       <div>
-        <h1>{esc(idx["name"])}（{esc(idx["code"])}）大盘体检</h1>
+        <h1>{esc(idx["name"])}（{esc(idx["code"])}）周期判断</h1>
         <p class="meta">分析 {esc(snap["analysis_date"])} · 行情截至 {esc(cyc["data_date"])} · 类型：{esc(idx["type"])} · 名义成分 {idx["nominal_constituents"]} 只</p>
         {_render_scope_badges(snap)}
       </div>
@@ -2077,7 +2077,7 @@ def run(argv: list[str] | None = None) -> Path:
     parsed_report: dict[str, Any] | None = None
     if args.report is not None:
         if not args.report.is_file():
-            raise FileNotFoundError(f"找不到体检报告：{args.report}")
+            raise FileNotFoundError(f"找不到周期判断报告：{args.report}")
         parsed_report = parse_regime_report(args.report)
 
     monitor_dir = args.monitor_dir or (args.report.parent if args.report is not None else br.DEFAULT_MONITOR_DIR)
