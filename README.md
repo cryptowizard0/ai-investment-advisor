@@ -22,9 +22,9 @@ The canonical plugin package lives in `plugins/invest-flow/`. Packaged skills li
 
 > **Choose one installation channel per agent**: install either via the **native marketplace plugin** (recommended — managed auto-updates) **or** via **`skills.sh`**. Do not install both into the same agent, otherwise every skill will appear twice.
 
-### Option 1: Native CLI Commands (Recommended — Managed Auto-Updates)
+### Option 1: Native CLI Commands (Recommended — Managed Marketplace)
 
-Native marketplace installs receive automatic version updates from GitHub (`cryptowizard0/ai-investment-advisor`) whenever `plugin.json` / `marketplace.json` increments.
+Native marketplace installs track GitHub (`cryptowizard0/ai-investment-advisor`) directly and update whenever `plugin.json` / `marketplace.json` increments (note: in Claude Code, auto-update is off by default for third-party marketplaces until enabled — see below).
 
 > **Windows users**: Use these native CLI commands directly in PowerShell / Command Prompt (or run `./install.sh` inside WSL / Git Bash).
 
@@ -44,6 +44,8 @@ claude plugin marketplace update investflow && claude plugin update invest-flow@
 ```
 
 Restart/reload Claude Code after installing or updating. Invoke any skill directly in prompts or with `/invest-flow:skill-name`.
+
+> **Automatic updates in Claude Code**: Third-party marketplaces have auto-update **disabled by default**. To enable automatic updates at startup, open `/plugin` → **Marketplaces** → select `investflow` → **Enable auto-update** (or run the refresh command above / `./install.sh update` manually whenever a new version ships).
 
 </details>
 

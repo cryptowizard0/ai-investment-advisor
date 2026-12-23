@@ -428,6 +428,7 @@ claude_inspect_state() {
   CLAUDE_MKT_LEGACY_LOC=""
   CLAUDE_PLG_NEW_VER=""
   CLAUDE_PLG_NEW_SCOPES=""
+  CLAUDE_PLG_NEW_SCOPE_VERS=""
   CLAUDE_PLG_LEGACY_VER=""
   CLAUDE_PLG_LEGACY_SCOPES=""
 
@@ -478,6 +479,7 @@ res = {
     "CLAUDE_MKT_LEGACY_LOC": "",
     "CLAUDE_PLG_NEW_VER": "",
     "CLAUDE_PLG_NEW_SCOPES": "",
+    "CLAUDE_PLG_NEW_SCOPE_VERS": "",
     "CLAUDE_PLG_LEGACY_VER": "",
     "CLAUDE_PLG_LEGACY_SCOPES": "",
 }
@@ -525,16 +527,24 @@ plg_data = load_json_text(os.environ.get("PLG_JSON"))
 if isinstance(plg_data, list):
     for pid, prefix in ((plg_new, "NEW"), (plg_old, "LEGACY")):
         scopes = []
+        scope_vers = []
         ver = ""
         for item in plg_data:
             if isinstance(item, dict) and item.get("id") == pid:
-                if not ver and item.get("version"):
-                    ver = str(item.get("version"))
+                iver = str(item.get("version") or "")
+                if not ver and iver:
+                    ver = iver
                 sc = item.get("scope")
-                if sc and sc not in scopes:
-                    scopes.append(str(sc))
+                if sc:
+                    sc_str = str(sc)
+                    if sc_str not in scopes:
+                        scopes.append(sc_str)
+                    if iver:
+                        scope_vers.append(f"{sc_str}:{iver}")
         res[f"CLAUDE_PLG_{prefix}_VER"] = ver
         res[f"CLAUDE_PLG_{prefix}_SCOPES"] = ",".join(scopes)
+        if prefix == "NEW":
+            res["CLAUDE_PLG_NEW_SCOPE_VERS"] = ",".join(scope_vers)
 else:
     installed = load_json_file(os.environ.get("INSTALLED_FILE"))
     plugins = installed.get("plugins") if isinstance(installed, dict) else None
@@ -543,16 +553,24 @@ else:
             entries = plugins.get(pid)
             if isinstance(entries, list) and entries:
                 scopes = []
+                scope_vers = []
                 ver = ""
                 for item in entries:
                     if isinstance(item, dict):
-                        if not ver and item.get("version"):
-                            ver = str(item.get("version"))
+                        iver = str(item.get("version") or "")
+                        if not ver and iver:
+                            ver = iver
                         sc = item.get("scope")
-                        if sc and sc not in scopes:
-                            scopes.append(str(sc))
+                        if sc:
+                            sc_str = str(sc)
+                            if sc_str not in scopes:
+                                scopes.append(sc_str)
+                            if iver:
+                                scope_vers.append(f"{sc_str}:{iver}")
                 res[f"CLAUDE_PLG_{prefix}_VER"] = ver
                 res[f"CLAUDE_PLG_{prefix}_SCOPES"] = ",".join(scopes)
+                if prefix == "NEW":
+                    res["CLAUDE_PLG_NEW_SCOPE_VERS"] = ",".join(scope_vers)
 
 for k, v in res.items():
     print(f"{k}={v}")
@@ -575,11 +593,13 @@ PY
     if [[ -n "$plg_json" ]]; then
       CLAUDE_PLG_NEW_VER="$(printf '%s' "$plg_json" | jq -r --arg id "$PLUGIN_ID" 'map(select(.id == $id)) | .[0].version // ""' 2>/dev/null || true)"
       CLAUDE_PLG_NEW_SCOPES="$(printf '%s' "$plg_json" | jq -r --arg id "$PLUGIN_ID" 'map(select(.id == $id) | .scope) | unique | join(",")' 2>/dev/null || true)"
+      CLAUDE_PLG_NEW_SCOPE_VERS="$(printf '%s' "$plg_json" | jq -r --arg id "$PLUGIN_ID" 'map(select(.id == $id and .scope and .version) | "\(.scope):\(.version)") | join(",")' 2>/dev/null || true)"
       CLAUDE_PLG_LEGACY_VER="$(printf '%s' "$plg_json" | jq -r --arg id "$LEGACY_PLUGIN_ID" 'map(select(.id == $id)) | .[0].version // ""' 2>/dev/null || true)"
       CLAUDE_PLG_LEGACY_SCOPES="$(printf '%s' "$plg_json" | jq -r --arg id "$LEGACY_PLUGIN_ID" 'map(select(.id == $id) | .scope) | unique | join(",")' 2>/dev/null || true)"
     elif [[ -f "$installed_file" ]]; then
       CLAUDE_PLG_NEW_VER="$(jq -r --arg id "$PLUGIN_ID" '.plugins[$id][0].version // ""' "$installed_file" 2>/dev/null || true)"
       CLAUDE_PLG_NEW_SCOPES="$(jq -r --arg id "$PLUGIN_ID" '(.plugins[$id] // []) | map(.scope) | unique | join(",")' "$installed_file" 2>/dev/null || true)"
+      CLAUDE_PLG_NEW_SCOPE_VERS="$(jq -r --arg id "$PLUGIN_ID" '(.plugins[$id] // []) | map(select(.scope and .version) | "\(.scope):\(.version)") | join(",")' "$installed_file" 2>/dev/null || true)"
       CLAUDE_PLG_LEGACY_VER="$(jq -r --arg id "$LEGACY_PLUGIN_ID" '.plugins[$id][0].version // ""' "$installed_file" 2>/dev/null || true)"
       CLAUDE_PLG_LEGACY_SCOPES="$(jq -r --arg id "$LEGACY_PLUGIN_ID" '(.plugins[$id] // []) | map(.scope) | unique | join(",")' "$installed_file" 2>/dev/null || true)"
     fi
@@ -683,6 +703,7 @@ PY
         CLAUDE_MKT_LEGACY_LOC) CLAUDE_MKT_LEGACY_LOC="$v" ;;
         CLAUDE_PLG_NEW_VER) CLAUDE_PLG_NEW_VER="$v" ;;
         CLAUDE_PLG_NEW_SCOPES) CLAUDE_PLG_NEW_SCOPES="$v" ;;
+        CLAUDE_PLG_NEW_SCOPE_VERS) CLAUDE_PLG_NEW_SCOPE_VERS="$v" ;;
         CLAUDE_PLG_LEGACY_VER) CLAUDE_PLG_LEGACY_VER="$v" ;;
         CLAUDE_PLG_LEGACY_SCOPES) CLAUDE_PLG_LEGACY_SCOPES="$v" ;;
       esac
@@ -704,7 +725,43 @@ claude_needs_migration() {
   return 1
 }
 
+claude_version_for_scope() {
+  local want_scope="$1"
+  if [[ -n "$CLAUDE_PLG_NEW_SCOPE_VERS" ]]; then
+    local old_ifs="$IFS"
+    local entry=""
+    IFS=','
+    for entry in $CLAUDE_PLG_NEW_SCOPE_VERS; do
+      IFS="$old_ifs"
+      if [[ "${entry%%:*}" == "$want_scope" ]]; then
+        printf '%s' "${entry#*:}"
+        return 0
+      fi
+    done
+    IFS="$old_ifs"
+  fi
+  printf '%s' "$CLAUDE_PLG_NEW_VER"
+}
+
+claude_resolve_installed_scope() {
+  if [[ "$SCOPE_EXPLICIT" -eq 1 || -z "$CLAUDE_PLG_NEW_SCOPES" ]]; then
+    printf '%s' "$SCOPE"
+    return 0
+  fi
+  local padded=",${CLAUDE_PLG_NEW_SCOPES},"
+  if [[ "$padded" == *",local,"* ]]; then
+    printf 'local'
+  elif [[ "$padded" == *",project,"* ]]; then
+    printf 'project'
+  elif [[ "$padded" == *",user,"* ]]; then
+    printf 'user'
+  else
+    printf '%s' "${CLAUDE_PLG_NEW_SCOPES%%,*}"
+  fi
+}
+
 claude_perform_migration() {
+  CLAUDE_REPLACED_NEW_MKT=0
   local migrated=0
   if [[ -n "$CLAUDE_PLG_LEGACY_VER" ]]; then
     local scopes_csv="${CLAUDE_PLG_LEGACY_SCOPES:-$SCOPE}"
@@ -739,8 +796,12 @@ claude_perform_migration() {
         log_err "Claude Code: failed to remove marketplace '${MARKETPLACE_NAME}'"
         return 1
       fi
+      # Removing a marketplace in Claude Code also uninstalls plugins installed from it.
       CLAUDE_MKT_NEW_SOURCE="none"
       CLAUDE_MKT_NEW_REPO=""
+      CLAUDE_PLG_NEW_VER=""
+      CLAUDE_PLG_NEW_SCOPES=""
+      CLAUDE_REPLACED_NEW_MKT=1
       migrated=1
     fi
   fi
@@ -800,7 +861,9 @@ handle_claude() {
         record_status "claude" "OK" "dry-run (scope=${SCOPE})"
       else
         claude_inspect_state
-        local ver_label="${CLAUDE_PLG_NEW_VER:-unknown}"
+        local ver_label
+        ver_label="$(claude_version_for_scope "$SCOPE")"
+        ver_label="${ver_label:-unknown}"
         if [[ "$migrated_flag" -eq 1 ]]; then
           record_status "claude" "UPDATED" "migrated & installed v${ver_label} (scope=${SCOPE}; restart Claude Code to apply)"
         else
@@ -810,12 +873,15 @@ handle_claude() {
       ;;
 
     update)
-      local before_ver="$CLAUDE_PLG_NEW_VER"
-      local eff_scope="$SCOPE"
-      if [[ "$SCOPE_EXPLICIT" -eq 0 && -n "$CLAUDE_PLG_NEW_SCOPES" && "$CLAUDE_PLG_NEW_SCOPES" != *,* ]]; then
-        eff_scope="$CLAUDE_PLG_NEW_SCOPES"
+      local eff_scope
+      eff_scope="$(claude_resolve_installed_scope)"
+      if [[ "$SCOPE_EXPLICIT" -eq 0 && "$CLAUDE_PLG_NEW_SCOPES" == *,* ]]; then
+        log_info "Claude Code: multiple scopes installed (${CLAUDE_PLG_NEW_SCOPES}); targeting '${eff_scope}' (pass --scope to choose another)"
       fi
+      local before_ver
+      before_ver="$(claude_version_for_scope "$eff_scope")"
       local migrated_flag=0
+      CLAUDE_REPLACED_NEW_MKT=0
       if claude_needs_migration; then
         if [[ "$MIGRATE" -ne 1 ]]; then
           log_warn "Claude Code: detected local/legacy marketplace setup (${MARKETPLACE_NAME}: ${CLAUDE_MKT_NEW_SOURCE}, ${LEGACY_MARKETPLACE_NAME}: ${CLAUDE_MKT_LEGACY_SOURCE})."
@@ -829,6 +895,9 @@ handle_claude() {
           return 0
         fi
         migrated_flag=1
+        if [[ "$DRY_RUN" -eq 0 ]]; then
+          claude_inspect_state
+        fi
       fi
 
       if [[ "$CLAUDE_MKT_NEW_SOURCE" == "none" ]]; then
@@ -847,7 +916,7 @@ handle_claude() {
         fi
       fi
 
-      if [[ -n "$before_ver" ]]; then
+      if [[ -n "$CLAUDE_PLG_NEW_VER" && "$CLAUDE_REPLACED_NEW_MKT" -eq 0 ]]; then
         log_info "Claude Code: updating ${PLUGIN_ID} (scope: ${eff_scope})"
         if ! run_cmd claude plugin update "$PLUGIN_ID" --scope "$eff_scope"; then
           print_network_troubleshooting
@@ -855,7 +924,7 @@ handle_claude() {
           return 0
         fi
       else
-        log_info "Claude Code: ${PLUGIN_ID} not installed yet; installing (scope: ${eff_scope})"
+        log_info "Claude Code: installing ${PLUGIN_ID} (scope: ${eff_scope})"
         if ! run_cmd claude plugin install "$PLUGIN_ID" --scope "$eff_scope"; then
           print_network_troubleshooting
           record_status "claude" "FAILED" "plugin install failed"
@@ -867,7 +936,9 @@ handle_claude() {
         record_status "claude" "OK" "dry-run update (scope=${eff_scope})"
       else
         claude_inspect_state
-        local after_ver="${CLAUDE_PLG_NEW_VER:-unknown}"
+        local after_ver
+        after_ver="$(claude_version_for_scope "$eff_scope")"
+        after_ver="${after_ver:-unknown}"
         if [[ -z "$before_ver" ]]; then
           record_status "claude" "UPDATED" "installed v${after_ver} (scope=${eff_scope}; restart Claude Code to apply)"
         elif [[ "$before_ver" != "$after_ver" ]]; then
@@ -915,9 +986,10 @@ handle_claude() {
       ;;
 
     uninstall)
-      local eff_scope="$SCOPE"
-      if [[ "$SCOPE_EXPLICIT" -eq 0 && -n "$CLAUDE_PLG_NEW_SCOPES" && "$CLAUDE_PLG_NEW_SCOPES" != *,* ]]; then
-        eff_scope="$CLAUDE_PLG_NEW_SCOPES"
+      local eff_scope
+      eff_scope="$(claude_resolve_installed_scope)"
+      if [[ "$SCOPE_EXPLICIT" -eq 0 && "$CLAUDE_PLG_NEW_SCOPES" == *,* ]]; then
+        log_info "Claude Code: multiple scopes installed (${CLAUDE_PLG_NEW_SCOPES}); targeting '${eff_scope}' (pass --scope to choose another)"
       fi
       if [[ -z "$CLAUDE_PLG_NEW_VER" && "$DRY_RUN" -eq 0 ]]; then
         if [[ -n "$CLAUDE_PLG_LEGACY_VER" ]]; then

@@ -76,6 +76,8 @@ if args[:3] == ["plugin", "marketplace", "remove"]:
     log_mutation()
     name = args[3]
     state["marketplaces"] = [m for m in state.get("marketplaces", []) if m["name"] != name]
+    # Claude Code uninstalls plugins belonging to a removed marketplace
+    state["plugins"] = [p for p in state.get("plugins", []) if not p.get("id", "").endswith("@" + name)]
     save()
     sys.exit(0)
 
@@ -106,9 +108,14 @@ if args[:2] == ["plugin", "update"]:
     if "--scope" in args:
         scope = args[args.index("--scope") + 1]
     new_ver = state.get("next_version", state.get("available_version", "0.5.9"))
+    matched = False
     for p in state.get("plugins", []):
         if p["id"] == pid and p["scope"] == scope:
             p["version"] = new_ver
+            matched = True
+    if not matched:
+        print(f"Plugin {{pid}} is not installed at scope {{scope}}", file=sys.stderr)
+        sys.exit(1)
     save()
     sys.exit(0)
 
@@ -196,6 +203,8 @@ if args[:3] == ["plugin", "marketplace", "remove"]:
     log_mutation()
     name = args[3]
     state["marketplaces"] = [m for m in state.get("marketplaces", []) if m["name"] != name]
+    # Claude Code uninstalls plugins belonging to a removed marketplace
+    state["plugins"] = [p for p in state.get("plugins", []) if not p.get("id", "").endswith("@" + name)]
     save()
     sys.exit(0)
 
@@ -522,6 +531,98 @@ class InstallScriptTests(unittest.TestCase):
                     "claude plugin install invest-flow@investflow --scope local",
                 ],
             )
+
+    def test_claude_update_migrate_reinstalls_after_replacing_same_name_marketplace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            log_file = tmp_path / "mutations.log"
+            claude_state = tmp_path / "claude.json"
+            claude_state.write_text(
+                json.dumps(
+                    {
+                        "marketplaces": [
+                            {
+                                "name": "investflow",
+                                "source": "directory",
+                                "path": "/Users/dev/ai-investment-advisor",
+                            }
+                        ],
+                        "plugins": [
+                            {
+                                "id": "invest-flow@investflow",
+                                "version": "0.5.9",
+                                "scope": "user",
+                                "enabled": True,
+                            }
+                        ],
+                        "available_version": "0.6.0",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _make_mock_claude(bin_dir, claude_state, log_file)
+            env = self._build_env(bin_dir, tmp_path / "home")
+
+            res = self._run_install(["update", "--target", "claude", "--migrate"], env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("TARGET claude: UPDATED", res.stdout)
+            self.assertIn("v0.5.9 -> v0.6.0", res.stdout)
+            self.assertEqual(
+                log_file.read_text().splitlines(),
+                [
+                    "claude plugin marketplace remove investflow",
+                    "claude plugin marketplace add cryptowizard0/ai-investment-advisor",
+                    "claude plugin install invest-flow@investflow --scope user",
+                ],
+            )
+
+    def test_claude_multi_scope_resolves_most_specific_installed_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            log_file = tmp_path / "mutations.log"
+            claude_state = tmp_path / "claude.json"
+            claude_state.write_text(
+                json.dumps(
+                    {
+                        "marketplaces": [
+                            {
+                                "name": "investflow",
+                                "source": "github",
+                                "repo": "cryptowizard0/ai-investment-advisor",
+                            }
+                        ],
+                        "plugins": [
+                            {"id": "invest-flow@investflow", "version": "0.5.9", "scope": "user", "enabled": True},
+                            {"id": "invest-flow@investflow", "version": "0.5.9", "scope": "project", "enabled": True},
+                        ],
+                        "available_version": "0.5.9",
+                        "next_version": "0.6.0",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _make_mock_claude(bin_dir, claude_state, log_file)
+            env = self._build_env(bin_dir, tmp_path / "home")
+
+            # Without --scope: selects `project` (project > user, avoiding absent `local`)
+            upd = self._run_install(["update", "--target", "claude"], env)
+            self.assertEqual(upd.returncode, 0, upd.stderr)
+            self.assertIn("TARGET claude: UPDATED", upd.stdout)
+            self.assertIn("scope=project", upd.stdout)
+            self.assertIn("claude plugin update invest-flow@investflow --scope project", log_file.read_text())
+
+            # Uninstall without --scope also picks `project` first, then next call picks `user`
+            uninst1 = self._run_install(["uninstall", "--target", "claude"], env)
+            self.assertEqual(uninst1.returncode, 0, uninst1.stderr)
+            self.assertIn("claude plugin uninstall invest-flow@investflow --scope project", log_file.read_text())
+
+            uninst2 = self._run_install(["uninstall", "--target", "claude"], env)
+            self.assertEqual(uninst2.returncode, 0, uninst2.stderr)
+            self.assertIn("claude plugin uninstall invest-flow@investflow --scope user", log_file.read_text())
 
     def test_claude_network_failure_prints_troubleshooting_and_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

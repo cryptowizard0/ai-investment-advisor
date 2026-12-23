@@ -22,9 +22,9 @@ InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investm
 
 > **互斥提示（二选一）**：在同一个 Agent 中，**原生插件市场订阅**与 **`skills.sh` 安装**请只选一种，不要同时安装，否则每个技能会出现两份重复入口。
 
-### 方式一：直接运行原生命令（推荐，托管自动更新）
+### 方式一：直接运行原生命令（推荐，托管插件市场）
 
-通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investment-advisor`）安装后，上游发布新版本（递增 `plugin.json` / `marketplace.json` 中的 `version`）时客户端即可自动更新。
+通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investment-advisor`）安装后，上游递增 `plugin.json` / `marketplace.json` 的 `version` 即可通过原生插件市场升级（注：Claude Code 对第三方市场默认关闭自动更新，需手动开启一次，见下方说明）。
 
 > **Windows 用户说明**：Windows 原生环境建议直接使用本方式的原生 CLI 命令（PowerShell / 终端均可）；如需使用 `./install.sh`，请在 WSL 或 Git Bash 中运行。
 
@@ -44,6 +44,8 @@ claude plugin marketplace update investflow && claude plugin update invest-flow@
 ```
 
 安装或更新后请重启/重载 Claude Code。对话中可直接自然语言调用，或用 `/invest-flow:技能名` 显式触发。
+
+> **Claude Code 自动更新说明**：第三方插件市场在 Claude Code 中**默认关闭自动更新**。如需启动时自动更新，请在 Claude Code 中运行 `/plugin` → **Marketplaces** → 选中 `investflow` → **Enable auto-update** 开启；否则可通过上方刷新命令或 `./install.sh update` 按需手动更新。
 
 </details>
 
