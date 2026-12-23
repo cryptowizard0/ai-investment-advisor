@@ -217,36 +217,134 @@ class PackageContractTests(unittest.TestCase):
     def test_manifests_keep_version_and_paths_in_sync(self) -> None:
         codex_manifest = _load_json(PLUGIN_ROOT / ".codex-plugin" / "plugin.json")
         claude_manifest = _load_json(PLUGIN_ROOT / ".claude-plugin" / "plugin.json")
+        cursor_manifest = _load_json(PLUGIN_ROOT / ".cursor-plugin" / "plugin.json")
+        agent_plugin_manifest = _load_json(PLUGIN_ROOT / "plugin.json")
         codex_market = _load_json(PROJECT_ROOT / ".agents" / "plugins" / "marketplace.json")
         claude_market = _load_json(PROJECT_ROOT / ".claude-plugin" / "marketplace.json")
+        cursor_market = _load_json(PROJECT_ROOT / ".cursor-plugin" / "marketplace.json")
+        github_market = _load_json(PROJECT_ROOT / ".github" / "plugin" / "marketplace.json")
 
         self.assertEqual(codex_manifest["name"], "invest-flow")
-        self.assertEqual(codex_manifest["name"], claude_manifest["name"])
-        self.assertEqual(codex_manifest["version"], claude_manifest["version"])
+        self.assertEqual(claude_manifest["name"], "invest-flow")
+        self.assertEqual(cursor_manifest["name"], "invest-flow")
+        self.assertEqual(agent_plugin_manifest["name"], "invest-flow")
         self.assertEqual(codex_manifest["skills"], "./skills/")
+        self.assertEqual(cursor_manifest["skills"], "./skills/")
 
         codex_plugin = codex_market["plugins"][0]
         claude_plugin = claude_market["plugins"][0]
-        self.assertEqual(codex_plugin["name"], codex_manifest["name"])
-        self.assertEqual(claude_plugin["name"], claude_manifest["name"])
+        cursor_plugin = cursor_market["plugins"][0]
+        github_plugin = github_market["plugins"][0]
+        for entry in (codex_plugin, claude_plugin, cursor_plugin, github_plugin):
+            self.assertEqual(entry["name"], codex_manifest["name"])
+
         self.assertEqual(
             {
                 codex_manifest["version"],
                 claude_manifest["version"],
+                cursor_manifest["version"],
+                agent_plugin_manifest["version"],
                 codex_plugin["version"],
                 claude_plugin["version"],
+                github_market["metadata"]["version"],
+                github_plugin["version"],
             },
             {codex_manifest["version"]},
         )
-        self.assertEqual(codex_market["name"], "investflow")
-        self.assertEqual(claude_market["name"], "investflow")
+        for market in (codex_market, claude_market, cursor_market, github_market):
+            self.assertEqual(market["name"], "investflow")
+
         self.assertEqual(codex_market["interface"]["displayName"], "InvestFlow - Chain Alpha")
         self.assertEqual(codex_plugin["source"]["path"], "./plugins/invest-flow")
         self.assertEqual(claude_plugin["source"], "./plugins/invest-flow")
-        self.assertEqual(
-            claude_market["metadata"]["description"],
-            "InvestFlow marketplace for AI-driven investment research with the canonical Chain Alpha workflow.",
+        self.assertEqual(cursor_plugin["source"], "plugins/invest-flow")
+        self.assertEqual(github_plugin["source"], "plugins/invest-flow")
+        expected_desc = (
+            "InvestFlow marketplace for AI-driven investment research "
+            "with the canonical Chain Alpha workflow."
         )
+        self.assertEqual(claude_market["metadata"]["description"], expected_desc)
+        self.assertEqual(cursor_market["metadata"]["description"], expected_desc)
+        self.assertEqual(github_market["metadata"]["description"], expected_desc)
+
+    def test_multi_agent_discovery_configs_and_strict_schemas(self) -> None:
+        # Antigravity / Orca: .agents/skills.json
+        agy_skills = _load_json(PROJECT_ROOT / ".agents" / "skills.json")
+        self.assertIsInstance(agy_skills.get("entries"), list)
+        self.assertEqual(len(agy_skills["entries"]), 1)
+        agy_target = (PROJECT_ROOT / agy_skills["entries"][0]["path"]).resolve()
+        self.assertEqual(agy_target, SKILLS_ROOT.resolve())
+
+        # OpenCode: opencode.json
+        opencode_cfg = _load_json(PROJECT_ROOT / "opencode.json")
+        self.assertEqual(opencode_cfg.get("$schema"), "https://opencode.ai/config.json")
+        oc_skills = opencode_cfg.get("skills")
+        self.assertIsInstance(oc_skills, dict)
+        oc_paths = oc_skills.get("paths")
+        self.assertIsInstance(oc_paths, list)
+        self.assertEqual(len(oc_paths), 1)
+        self.assertEqual((PROJECT_ROOT / oc_paths[0]).resolve(), SKILLS_ROOT.resolve())
+
+        # Cursor strict schema contracts (additionalProperties: false)
+        cursor_market = _load_json(PROJECT_ROOT / ".cursor-plugin" / "marketplace.json")
+        self.assertTrue(set(cursor_market.keys()) <= {"name", "owner", "metadata", "plugins"})
+        self.assertTrue(set(cursor_market["owner"].keys()) <= {"name", "email"})
+        for entry in cursor_market["plugins"]:
+            self.assertTrue(
+                set(entry.keys()) <= {"name", "source", "description", "minClientVersions"},
+                f"Unexpected key in .cursor-plugin/marketplace.json entry: {entry.keys()}",
+            )
+
+        cursor_plugin = _load_json(PLUGIN_ROOT / ".cursor-plugin" / "plugin.json")
+        cursor_allowed = {
+            "name",
+            "displayName",
+            "description",
+            "version",
+            "minClientVersions",
+            "author",
+            "publisher",
+            "homepage",
+            "repository",
+            "license",
+            "logo",
+            "keywords",
+            "category",
+            "tags",
+            "commands",
+            "agents",
+            "skills",
+            "rules",
+            "hooks",
+            "variables",
+            "mcpServers",
+        }
+        self.assertTrue(set(cursor_plugin.keys()) <= cursor_allowed)
+        self.assertTrue(set(cursor_plugin["author"].keys()) <= {"name", "email"})
+        self.assertTrue((PLUGIN_ROOT / cursor_plugin["logo"]).is_file())
+
+        # Agent Plugins 1.0 / GitHub Copilot strict schema contracts
+        agent_plugin = _load_json(PLUGIN_ROOT / "plugin.json")
+        self.assertEqual(
+            agent_plugin.get("$schema"),
+            "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        )
+        agent_allowed = {
+            "$schema",
+            "name",
+            "version",
+            "description",
+            "author",
+            "homepage",
+            "repository",
+            "license",
+            "keywords",
+            "extensions",
+        }
+        self.assertTrue(set(agent_plugin.keys()) <= agent_allowed)
+        self.assertTrue(set(agent_plugin["author"].keys()) <= {"name", "email", "url"})
+        copilot_logo = agent_plugin["extensions"]["com.github.copilot"]["logo"]
+        self.assertTrue((PLUGIN_ROOT / copilot_logo).is_file())
 
     def test_cross_skill_invocations_resolve_to_canonical_ids(self) -> None:
         chain_alpha_content = (SKILLS_ROOT / "chain-alpha" / "SKILL.md").read_text(

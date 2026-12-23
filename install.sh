@@ -370,10 +370,14 @@ detect_and_validate_repo_mode() {
   local f2="${SCRIPT_DIR}/plugins/invest-flow/.codex-plugin/plugin.json"
   local f3="${SCRIPT_DIR}/.claude-plugin/marketplace.json"
   local f4="${SCRIPT_DIR}/.agents/plugins/marketplace.json"
+  local f5="${SCRIPT_DIR}/plugins/invest-flow/.cursor-plugin/plugin.json"
+  local f6="${SCRIPT_DIR}/.cursor-plugin/marketplace.json"
+  local f7="${SCRIPT_DIR}/plugins/invest-flow/plugin.json"
+  local f8="${SCRIPT_DIR}/.github/plugin/marketplace.json"
 
   if [[ -f "$f1" && -f "$f2" && -f "$f3" && -f "$f4" ]]; then
     RUN_MODE="in-repo"
-    local v1 v2 v3 v4 m3 m4
+    local v1 v2 v3 v4 v5 v7 v8 m3 m4 m6 m8 manifest_count=4
     v1="$(json_get_version_file "$f1")"
     v2="$(json_get_version_file "$f2")"
     v3="$(json_get_version_file "$f3")"
@@ -393,8 +397,47 @@ detect_and_validate_repo_mode() {
       log_err "Local marketplace name mismatch (expected '${MARKETPLACE_NAME}'): claude='${m3}', codex='${m4}'"
       exit 1
     fi
+
+    if [[ -f "$f5" ]]; then
+      v5="$(json_get_version_file "$f5")"
+      manifest_count=$((manifest_count + 1))
+      if [[ "$v5" != "$v1" ]]; then
+        log_err "Local manifest version mismatch: plugins/invest-flow/.cursor-plugin/plugin.json=${v5:-<empty>} (expected ${v1})"
+        exit 1
+      fi
+    fi
+    if [[ -f "$f6" ]]; then
+      m6="$(json_get_name_file "$f6")"
+      manifest_count=$((manifest_count + 1))
+      if [[ "$m6" != "$MARKETPLACE_NAME" ]]; then
+        log_err "Local marketplace name mismatch: .cursor-plugin/marketplace.json='${m6}' (expected '${MARKETPLACE_NAME}')"
+        exit 1
+      fi
+    fi
+    if [[ -f "$f7" ]]; then
+      v7="$(json_get_version_file "$f7")"
+      manifest_count=$((manifest_count + 1))
+      if [[ "$v7" != "$v1" ]]; then
+        log_err "Local manifest version mismatch: plugins/invest-flow/plugin.json=${v7:-<empty>} (expected ${v1})"
+        exit 1
+      fi
+    fi
+    if [[ -f "$f8" ]]; then
+      v8="$(json_get_version_file "$f8")"
+      m8="$(json_get_name_file "$f8")"
+      manifest_count=$((manifest_count + 1))
+      if [[ "$v8" != "$v1" ]]; then
+        log_err "Local manifest version mismatch: .github/plugin/marketplace.json=${v8:-<empty>} (expected ${v1})"
+        exit 1
+      fi
+      if [[ "$m8" != "$MARKETPLACE_NAME" ]]; then
+        log_err "Local marketplace name mismatch: .github/plugin/marketplace.json='${m8}' (expected '${MARKETPLACE_NAME}')"
+        exit 1
+      fi
+    fi
+
     LOCAL_REPO_VERSION="$v1"
-    log_info "Detected local repository (version ${LOCAL_REPO_VERSION}, 4 manifests in sync)"
+    log_info "Detected local repository (version ${LOCAL_REPO_VERSION}, ${manifest_count} manifests in sync)"
   else
     RUN_MODE="standalone"
     LOCAL_REPO_VERSION=""

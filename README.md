@@ -2,7 +2,7 @@
 
 [中文文档](README.zh-CN.md)
 
-InvestFlow is an agent plugin for investment research distributed via GitHub remote Marketplace (`cryptowizard0/ai-investment-advisor`), compatible with Claude Code, Codex, and other agents via `skills.sh`. It bundles reusable skills for market scans, industry-chain research, single-stock analysis, earnings review, reflexivity analysis, and routed market data.
+InvestFlow is an agent plugin for investment research distributed via GitHub remote Marketplace (`cryptowizard0/ai-investment-advisor`), compatible with Claude Code, Codex, Cursor, GitHub Copilot (VS Code / CLI), Antigravity (Orca), OpenCode, Gemini CLI, and 70+ other agents via `skills.sh`. It bundles reusable skills for market scans, industry-chain research, single-stock analysis, earnings review, reflexivity analysis, and routed market data.
 
 Its flagship workflow is **chain-alpha** — a theme → industry-chain → investable-company funnel with ongoing revenue/profit-delivery tracking. See [Featured Workflow: chain-alpha](#featured-workflow-chain-alpha).
 
@@ -16,11 +16,24 @@ At a glance, the skills fall into three user-facing categories, grouped by purpo
 
 See [Skills By Category](#skills-by-category) for the full list, including the infrastructure layer.
 
-The canonical plugin package lives in `plugins/invest-flow/`. Packaged skills live in `plugins/invest-flow/skills/` and are shared by both platforms.
+The canonical plugin package lives in `plugins/invest-flow/`. All 22 packaged skills live in `plugins/invest-flow/skills/` as a single source of truth shared across every agent platform.
 
 ## Quick Start
 
-> **Choose one installation channel per agent**: install either via the **native marketplace plugin** (recommended — managed auto-updates) **or** via **`skills.sh`**. Do not install both into the same agent, otherwise every skill will appear twice.
+> **Choose one installation channel per agent**: install either via the **native marketplace / workspace auto-discovery** **or** via **`skills.sh`**. Do not install both into the same agent, otherwise every skill will appear twice.
+
+### Multi-Agent Support Matrix
+
+| Agent | Recommended channel | Config / Mechanism |
+|---|---|---|
+| **Claude Code** | Native Marketplace (`claude plugin`) | `.claude-plugin/marketplace.json` + `.claude-plugin/plugin.json` |
+| **Codex** | Native Marketplace (`codex plugin`) | `.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json` |
+| **Cursor** | Native Marketplace or `skills.sh` | `.cursor-plugin/marketplace.json` + `.cursor-plugin/plugin.json` |
+| **GitHub Copilot (VS Code / CLI)** | Native Marketplace or `skills.sh` | `.github/plugin/marketplace.json` + `plugins/invest-flow/plugin.json` (Agent Plugins 1.0) |
+| **Antigravity (Orca)** | Zero-config in cloned repo, or `skills.sh` | `.agents/skills.json` (auto-discovers all 22 skills on open) |
+| **OpenCode** | Zero-config in cloned repo, or `skills.sh` | `opencode.json` (`skills.paths`, auto-discovers all 22 skills on open) |
+| **Gemini CLI** | Native `gemini skills install --path` or `skills.sh` | Subpath install from `plugins/invest-flow/skills` |
+| **Windsurf / Cline / Roo Code / Goose / Amp / Zed / Devin / Pi** | `skills.sh` (`npx -y skills@latest`) | Auto-discovers all 22 skills under `plugins/invest-flow/skills/` |
 
 ### Option 1: Native CLI Commands (Recommended — Managed Marketplace)
 
@@ -66,7 +79,70 @@ Reload Codex if already open. On older Codex CLI builds without `codex plugin ma
 </details>
 
 <details>
-<summary><strong>Other Agents via <code>skills.sh</code> (Cursor, Windsurf, OpenCode, Copilot, Gemini CLI, Amp, Devin, Pi, etc.)</strong></summary>
+<summary><strong>Cursor</strong></summary>
+
+This repository ships native Cursor plugin manifests (`.cursor-plugin/marketplace.json` and `plugins/invest-flow/.cursor-plugin/plugin.json`). You can register `cryptowizard0/ai-investment-advisor` as a Cursor plugin marketplace source, or install all 22 skills directly via `skills.sh`:
+
+```bash
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
+```
+
+</details>
+
+<details>
+<summary><strong>GitHub Copilot (VS Code &amp; Copilot CLI)</strong></summary>
+
+This repository ships `.github/plugin/marketplace.json` and the Agent Plugins 1.0 manifest (`plugins/invest-flow/plugin.json`):
+
+- **VS Code**: Open the Command Palette → `Chat: Manage Plugin Marketplaces` → **Add Marketplace...** → enter `cryptowizard0/ai-investment-advisor`, then install `invest-flow` from the Customize / Browse panel.
+- **Copilot CLI**:
+  ```bash
+  copilot plugin marketplace add cryptowizard0/ai-investment-advisor
+  copilot plugin install invest-flow@investflow
+  ```
+- **Or via `skills.sh`**:
+  ```bash
+  npx -y skills@latest add cryptowizard0/ai-investment-advisor -a github-copilot
+  ```
+
+</details>
+
+<details>
+<summary><strong>Antigravity (Orca) &amp; OpenCode (Zero-Config in Cloned Repo)</strong></summary>
+
+Clone and open this repository directly — both clients auto-discover all 22 skills under `plugins/invest-flow/skills/` with zero extra setup, and `git pull` updates them automatically:
+
+- **Antigravity (Orca)**: configured via `.agents/skills.json`.
+- **OpenCode**: configured via `opencode.json` (`skills.paths`). Restart OpenCode if already running, or verify with `opencode --pure debug skill`.
+
+If you want to use pure-prompt skills outside the cloned repository, install globally via `skills.sh`:
+
+```bash
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a opencode
+# or: npx -y skills@latest add cryptowizard0/ai-investment-advisor -a antigravity
+```
+
+</details>
+
+<details>
+<summary><strong>Gemini CLI</strong></summary>
+
+Install directly from the `plugins/invest-flow/skills` subpath:
+
+```bash
+gemini skills install https://github.com/cryptowizard0/ai-investment-advisor.git --path plugins/invest-flow/skills
+```
+
+Or via `skills.sh`:
+
+```bash
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a gemini-cli
+```
+
+</details>
+
+<details>
+<summary><strong>Other Agents via <code>skills.sh</code> (Windsurf, Cline, Roo Code, Goose, Amp, Zed, Devin, Pi, etc.)</strong></summary>
 
 `npx skills@latest` automatically discovers all 22 skills under `plugins/invest-flow/skills/`:
 
@@ -75,7 +151,7 @@ Reload Codex if already open. On older Codex CLI builds without `codex plugin ma
 npx -y skills@latest add cryptowizard0/ai-investment-advisor
 
 # Or target a specific agent directly
-npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a windsurf
 
 # Update installed skills (re-run `add` if upstream added new skills)
 npx -y skills@latest update
@@ -346,8 +422,12 @@ Avoid using bare `python -m http.server` for this reader. Python's default stati
 
 ## Maintenance Notes
 
-- InvestFlow is distributed as a GitHub remote marketplace plugin (`cryptowizard0/ai-investment-advisor`, marketplace name `investflow`) and is also auto-discovered by `skills.sh`.
-- Keep investment skills under `plugins/invest-flow/skills/`; all platforms load the same skill files.
-- Keep Codex marketplace metadata in `.agents/plugins/marketplace.json` and Claude Code marketplace metadata in `.claude-plugin/marketplace.json`.
-- When releasing plugin changes, update both manifests and both marketplace entries together and increment all four `version` fields in sync so clients receive automatic updates.
+- InvestFlow is distributed as a GitHub remote marketplace plugin (`cryptowizard0/ai-investment-advisor`, marketplace name `investflow`), ships workspace auto-discovery configs for Antigravity (`.agents/skills.json`) and OpenCode (`opencode.json`), and is auto-discovered by `skills.sh`.
+- Keep investment skills only under `plugins/invest-flow/skills/`; all platforms load the same skill files (do not add duplicate copies or `.agents/skills` symlinks).
+- Platform marketplace & manifest wrappers:
+  - Claude Code: `.claude-plugin/marketplace.json` + `plugins/invest-flow/.claude-plugin/plugin.json`
+  - Codex: `.agents/plugins/marketplace.json` + `plugins/invest-flow/.codex-plugin/plugin.json`
+  - Cursor: `.cursor-plugin/marketplace.json` + `plugins/invest-flow/.cursor-plugin/plugin.json`
+  - GitHub Copilot / Agent Plugins 1.0: `.github/plugin/marketplace.json` + `plugins/invest-flow/plugin.json`
+- When releasing plugin changes, increment every `version` field across all manifests and marketplaces in sync (enforced by `plugins/invest-flow/tests/test_package_contracts.py` and `./install.sh`).
 - Keep README skill names aligned with the directories under `plugins/invest-flow/skills/`.
