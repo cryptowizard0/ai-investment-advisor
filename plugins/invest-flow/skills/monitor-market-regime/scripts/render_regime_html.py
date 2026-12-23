@@ -5,15 +5,19 @@ Reads local cache files and finished Markdown reports only (never fetches from
 the network) and emits one self-contained HTML page per index report:
   - Header with scope badges (sector/industry scope note, small-sample note)
     and links back to the regime Markdown report + existing sub-reports
-  - Status banner (cycle-owned bull/bear/pending state + auxiliary breadth
-    prompt + action + decision line + no-warning-not-safe / pending-odds callouts)
-  - 3-dimension reading cards (cycle / NH-NL breadth / 10y valuation display-only)
+  - Top 3-dimension reading cards (cycle primary / NH-NL breadth / 10y valuation
+    percentile) placed first right under the header
+  - Status banner below the cards separating cycle-owned primary action from
+    auxiliary breadth guidance (only strong breadth signals are highlighted;
+    weak/status-note prompts stay low-contrast)
   - One-minute plain-language takeaways
-  - Price main chart (bull/bear shading + active cycle decision lines, zero-overlap labels)
-  - NH-NL breadth sub-chart (weekly ratio bars + capitulation/bull-confirm lines)
-  - 10y valuation sub-chart (TTM P/E + 25%/50%/75% band, display only)
-  - 27-cell conflict rule matrix highlighting the active cell (and script override cell)
-  - Key price ladder + settle date + NH-NL non-price triggers + next-review checklist
+  - Core full-width charts: price main chart (bull/bear shading + active cycle
+    decision lines) and 10y TTM P/E valuation percentile chart
+  - Key price ladder + settle date + next-review checklist
+  - Auxiliary NH-NL breadth section: concise breadth data summary strip +
+    weekly breadth ratio chart + NH-NL non-price triggers
+  - Collapsible rule appendix at bottom (collapsed by default): 27-cell conflict
+    matrix highlighting the active cell + current-cell interpretation
 """
 
 from __future__ import annotations
@@ -88,8 +92,20 @@ def rel_href(target: Path, out: Path) -> str:
     return quote(os.path.relpath(target.resolve(), out.resolve().parent).replace(os.sep, "/"))
 
 
+def _extract_section_lines(text: str, heading: str) -> list[str]:
+    """Return raw lines inside ``## <heading>`` up to the next level-2 heading."""
+    pattern = re.compile(rf"^##\s+{re.escape(heading)}\s*$", re.M)
+    match = pattern.search(text)
+    if not match:
+        return []
+    rest = text[match.end() :]
+    next_h = re.search(r"^##\s+", rest, re.M)
+    body = rest[: next_h.start()] if next_h else rest
+    return [ln.rstrip() for ln in body.splitlines() if ln.strip()]
+
+
 def parse_regime_report(path: Path) -> dict[str, Any]:
-    """Extract code, dates, replay inputs, and one-minute takeaways from a finished regime report."""
+    """Extract code, dates, replay inputs, AI conclusion, and one-minute takeaways from a finished regime report."""
     text = path.read_text(encoding="utf-8")
     code: str | None = None
     file_date: str | None = None
@@ -108,12 +124,14 @@ def parse_regime_report(path: Path) -> dict[str, Any]:
         meta[key] = found.group(1) if found else None
 
     takeaways = [rnh.split_takeaway(item) for item in rnh.section_items(text, "白话速读")]
+    conclusion = _extract_section_lines(text, "核心结论")
 
     return {
         "code": code,
         "analysis_date": meta["analysis_date"] or file_date,
         "data_date": meta["data_date"],
         "inputs": br.read_report_inputs(text),
+        "conclusion": conclusion,
         "takeaways": takeaways,
     }
 
@@ -833,7 +851,7 @@ def render_breadth_chart(
 
     ratios = breadth_weeks["ratio"]
     n_weeks = len(breadth_weeks)
-    w, h, left, right, top, bottom = CHART_W, 196, PLOT_LEFT, PLOT_RIGHT_MARGIN, 16, 26
+    w, h, left, right, top, bottom = CHART_W, 176, PLOT_LEFT, PLOT_RIGHT_MARGIN, 14, 24
     plot_right = w - right
     plot_bottom = h - bottom
     plot_w = plot_right - left
@@ -886,7 +904,7 @@ def render_breadth_chart(
         "cls": "line-latest",
         "priority": 0,
     })
-    right_labels = _render_right_labels(label_items, plot_right, top + 8, plot_bottom - 6, min_gap=18.0)
+    right_labels = _render_right_labels(label_items, plot_right, top + 8, plot_bottom - 6, min_gap=17.0)
 
     # X ticks (respecting min spacing)
     xtick_svg: list[str] = []
@@ -895,7 +913,7 @@ def render_breadth_chart(
     for i, dt in enumerate(breadth_weeks.index):
         ym = (dt.year, dt.month)
         if ym != last_ym and dt.month in (1, 4, 7, 10):
-            if xs[i] - last_tx >= 58.0 and left + 12 <= xs[i] <= plot_right - 12:
+            if xs[i] - last_tx >= 64.0 and left + 12 <= xs[i] <= plot_right - 12:
                 lbl = f"{dt.year}-{dt.month:02d}" if dt.month == 1 or not xtick_svg else f"{dt.month}月"
                 xtick_svg.append(f'<text class="tick" x="{xs[i]:.1f}" y="{h - 7}" text-anchor="middle">{lbl}</text>')
                 last_tx = xs[i]
@@ -947,7 +965,7 @@ def render_valuation_chart(
             [],
         )
 
-    w, h, left, right, top, bottom = CHART_W, 196, PLOT_LEFT, PLOT_RIGHT_MARGIN, 16, 26
+    w, h, left, right, top, bottom = CHART_W, 200, PLOT_LEFT, PLOT_RIGHT_MARGIN, 16, 26
     plot_right = w - right
     plot_bottom = h - bottom
 
@@ -1016,7 +1034,7 @@ def render_valuation_chart(
         "cls": "line-latest",
         "priority": 0,
     })
-    right_labels = _render_right_labels(label_items, plot_right, top + 8, plot_bottom - 6, min_gap=18.0)
+    right_labels = _render_right_labels(label_items, plot_right, top + 8, plot_bottom - 6, min_gap=17.0)
 
     hits_svg, tip_data = _hover_hits(
         val_points, x_fn, chart="val", left=left, plot_right=plot_right, top=top, plot_bottom=plot_bottom,
@@ -1046,7 +1064,7 @@ def render_valuation_chart(
 
 def _render_header_links(links: dict[str, Path | None], out_path: Path) -> str:
     items = [
-        ("regime_md", "完整体检报告 (.md)", True),
+        ("regime_md", "完整文字版报告", True),
         ("cycle_html", "周期速览", False),
         ("cycle_bull", "牛市报告", False),
         ("cycle_bear", "熊市报告", False),
@@ -1077,18 +1095,133 @@ def _render_scope_badges(snap: dict[str, Any]) -> str:
 
 PROMPT_STYLE = {
     br.PROMPT_REAPPEARED_CAPITULATION: ("critical", "m-crit", "alert"),
-    br.PROMPT_BREADTH_SUPPORT: ("good", "m-good", "check"),
+    br.PROMPT_BREADTH_SUPPORT: ("good-subtle", "m-good", "check"),
+    br.PROMPT_NO_BREADTH_SUPPORT: ("subtle", "m-warn", "dash"),
+    br.PROMPT_INTERNAL_WEAKNESS: ("warn", "m-warn", "alert"),
+    br.PROMPT_BOTTOM_WATCH: ("warn", "m-warn", "alert"),
+    br.PROMPT_POSSIBLE_TURN: ("warn", "m-warn", "alert"),
 }
-DEFAULT_PROMPT_STYLE = ("warn", "m-warn", "alert")
+DEFAULT_PROMPT_STYLE = ("subtle", "m-warn", "dash")
+
+# Only historically stronger breadth signals earn vivid banner highlights;
+# status notes (e.g. pending × P6) and unconfirmed/unverified reads stay low-contrast.
+STRONG_PROMPT_CODES = frozenset({
+    br.PROMPT_REAPPEARED_CAPITULATION,
+    br.PROMPT_BOTTOM_WATCH,
+    br.PROMPT_INTERNAL_WEAKNESS,
+})
 
 
 def _prompt_style(prompt_code: str | None) -> tuple[str, str, str]:
-    """(banner pill class, matrix cell class, icon) for a build_regime prompt code."""
+    """(banner strip class, matrix cell class, icon) for a build_regime prompt code."""
     return PROMPT_STYLE.get(prompt_code or "", DEFAULT_PROMPT_STYLE)
 
 
-def _render_status_banner(snap: dict[str, Any]) -> str:
-    cyc, reg, nhnl = snap["cycle"], snap["regime"], snap["nhnl"]
+def _human_nhnl_state(code: str | None) -> str:
+    if not code:
+        return "无数据"
+    short = br.SHORT_STATE_NAMES.get(code, "")
+    return f"{short} {code}" if short else code
+
+
+def _percentile_band_label(pct: float) -> str:
+    if pct > 90.0:
+        return "极端偏高"
+    if pct >= 70.0:
+        return "偏高"
+    if pct >= 30.0:
+        return "中性"
+    return "偏低"
+
+
+def _render_odds_blocks(raw_text: str) -> str:
+    """Keep odds-box concise: show headline/key-tracker lines directly, tuck lengthy backstory into a small toggle."""
+    lead_lines: list[str] = []
+    extra_bullets: list[str] = []
+
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("- "):
+            item = stripped[2:].strip()
+            if item.startswith("**跟踪项") or item.startswith("跟踪项"):
+                lead_lines.append(item)
+            else:
+                extra_bullets.append(item)
+        else:
+            lead_lines.append(re.sub(r"[。；]?\s*依据如下[：:]\s*$", "。", stripped))
+
+    parts = [f'<p class="odds-p">{inline_md(p)}</p>' for p in lead_lines]
+    if extra_bullets:
+        items = "".join(f"<li>{inline_md(b)}</li>" for b in extra_bullets)
+        parts.append(
+            f'<details class="odds-more"><summary>查看历史对照与统计依据（{len(extra_bullets)} 条）</summary>'
+            f'<ul class="odds-list">{items}</ul></details>'
+        )
+    return "".join(parts)
+
+
+def _render_valuation_strip(val: dict[str, Any]) -> str:
+    """Companion explanation for the valuation percentile metric in the top summary panel."""
+    if not val["available"]:
+        return (
+            f'<div class="aux-strip val-strip">{icon("dash", 14)}'
+            '<span><strong>估值分位：</strong>暂无数据 · 仅作参考，不改结论</span></div>'
+        )
+    pe_str = f'P/E {val["latest_pe"]:.1f}x'
+    pct = val.get("percentile")
+    quantiles = val.get("quantiles") or {}
+    if pct is not None:
+        band = _percentile_band_label(float(pct))
+        med_seg = f'，中位 {quantiles["p50"]:.1f}x' if "p50" in quantiles else ""
+        pos_text = f'{val["window_label"]} <strong>{float(pct):.1f}% 分位</strong>（{band}{med_seg}）'
+    else:
+        pos_text = f'{val["window_label"]}样本不足'
+    stale_seg = " · 数据已过期" if val.get("freshness") == "过期" else ""
+    cyc_seg = "（周期股需防盈利拐头）" if val.get("cyclical_earnings") else ""
+    return (
+        f'<div class="aux-strip val-strip">{icon("chart", 14)}'
+        f'<span><strong>估值分位：</strong>{esc(pe_str)} · {pos_text} · 仅展示，不改结论'
+        f'{esc(cyc_seg)}{esc(stale_seg)}</span></div>'
+    )
+
+
+def _render_conclusion_callout(lines: list[str]) -> str:
+    """Render the prominent AI-synthesized conclusion block inside the top verdict box."""
+    if not lines:
+        return ""
+    lead_parts: list[str] = []
+    bullets: list[str] = []
+    for raw in lines:
+        cleaned = re.sub(r"`?[\w.-]+\.(?:md|csv|json)`?", "", raw).strip()
+        if not cleaned:
+            continue
+        if cleaned.startswith("- "):
+            bullets.append(cleaned[2:].strip())
+        else:
+            # Strip redundant leading label since the callout displays a dedicated badge.
+            cleaned = re.sub(r"^\*\*(?:一句话总结|核心结论)[：:]\*\*\s*", "", cleaned)
+            cleaned = re.sub(r"^(?:一句话总结|核心结论)[：:]\s*", "", cleaned)
+            lead_parts.append(cleaned)
+    if not lead_parts and not bullets:
+        return ""
+    lead_html = "".join(f'<p class="conclusion-lead">{inline_md(p)}</p>' for p in lead_parts)
+    bullets_html = (
+        '<ul class="conclusion-list">' + "".join(f"<li>{inline_md(b)}</li>" for b in bullets) + "</ul>"
+        if bullets
+        else ""
+    )
+    return (
+        '<div class="ai-conclusion">'
+        '<div class="conclusion-head"><span class="conclusion-badge">核心结论</span></div>'
+        f"{lead_html}{bullets_html}"
+        "</div>"
+    )
+
+
+def _render_status_banner(snap: dict[str, Any], conclusion_lines: list[str] | None = None) -> str:
+    cyc, reg, nhnl, val = snap["cycle"], snap["regime"], snap["nhnl"], snap["valuation"]
     state = cyc["state"]
     if state == "bull":
         banner_cls, ic = "bull", "trend-up"
@@ -1097,21 +1230,62 @@ def _render_status_banner(snap: dict[str, Any]) -> str:
     else:
         banner_cls, ic = "bear", "trend-down"
 
-    # Auxiliary prompt pill (never overwrites cycle label)
+    primary_action = br.DEFAULT_ACTIONS[state]
+    decision_line = reg["decision_line"]
+    conclusion_html = _render_conclusion_callout(
+        conclusion_lines if conclusion_lines else br.default_conclusion_lines(snap)
+    )
+
+    # Auxiliary breadth guidance strip (tiered by signal strength; never overwrites cycle action)
     if not reg["conflict_evaluated"]:
         reason_tag = "无数据" if not nhnl["available"] else "跨周过期"
-        pill = f'<span class="prompt-pill muted">{icon("dash", 14)}未判冲突（{reason_tag}）</span>'
+        aux_strip = (
+            f'<div class="aux-strip muted">{icon("dash", 14)}'
+            f'<span><strong>宽度辅助：</strong>未判冲突（{reason_tag}）</span></div>'
+        )
     elif reg["status"] in ("watch", "active") and reg["prompt"]:
-        # build_regime already suffixes watch prompts with （待观察）; do not prefix it again.
-        p_cls, _, p_ic = _prompt_style(reg["prompt_code"])
+        p_code = reg.get("prompt_code")
+        base_cls, _, base_ic = _prompt_style(p_code)
+        is_strong = (
+            reg["status"] == "active"
+            and p_code in STRONG_PROMPT_CODES
+            and not reg.get("unverified")
+        )
         if reg["status"] == "watch":
-            p_cls, p_ic = "watch", "alert"
+            strip_cls, strip_ic, tier_label = "watch-subtle", "dash", "宽度辅助"
+        elif reg.get("unverified"):
+            strip_cls, strip_ic, tier_label = "subtle", "dash", "宽度辅助"
+        elif is_strong:
+            strip_cls, strip_ic, tier_label = base_cls, base_ic, "宽度强提示"
+        else:
+            strip_cls, strip_ic, tier_label = base_cls, base_ic, "宽度辅助"
         unv = " · 未验证" if reg.get("unverified") else ""
-        pill = f'<span class="prompt-pill {p_cls}">{icon(p_ic, 14)}{esc(reg["prompt"])}{unv}</span>'
+        state_lbl = _human_nhnl_state(nhnl.get("reviewed_state"))
+        aux_action = reg["action"]
+        action_seg = (
+            f' · 参考建议：<strong>{esc(aux_action)}</strong>'
+            if aux_action and aux_action != primary_action
+            else ""
+        )
+        aux_strip = (
+            f'<div class="aux-strip {strip_cls}">{icon(strip_ic, 14)}'
+            f'<span><strong>{tier_label}：</strong>{esc(reg["prompt"])}{unv}'
+            f'（{esc(state_lbl)}）{action_seg}</span></div>'
+        )
     elif reg["relation"] == "一致":
-        pill = f'<span class="prompt-pill good">{icon("check", 14)}宽度与周期一致</span>'
+        state_lbl = _human_nhnl_state(nhnl.get("reviewed_state"))
+        aux_strip = (
+            f'<div class="aux-strip good-subtle">{icon("check", 14)}'
+            f'<span><strong>宽度辅助：</strong>宽度与周期一致（{esc(state_lbl)}）</span></div>'
+        )
     else:
-        pill = f'<span class="prompt-pill muted">{icon("dash", 14)}宽度无信号</span>'
+        state_lbl = _human_nhnl_state(nhnl.get("reviewed_state"))
+        aux_strip = (
+            f'<div class="aux-strip muted">{icon("dash", 14)}'
+            f'<span><strong>宽度辅助：</strong>宽度无信号（{esc(state_lbl)}）</span></div>'
+        )
+
+    val_strip = _render_valuation_strip(val)
 
     notes: list[str] = []
     if reg.get("safety_note"):
@@ -1126,15 +1300,16 @@ def _render_status_banner(snap: dict[str, Any]) -> str:
     pending_odds_html = ""
     if state == "pending":
         if cyc.get("pending_odds"):
-            src_name = Path(cyc["pending_odds_source"]).name if cyc.get("pending_odds_source") else "cycle 报告"
-            odds_lines = "<br>".join(inline_md(ln) for ln in cyc["pending_odds"].splitlines())
+            date_tag = f'数据截至 {esc(cyc["pending_odds_date"])}，' if cyc.get("pending_odds_date") else ""
             pending_odds_html = (
-                f'<details class="odds-box"><summary>待确认反弹结局概率（直引 {esc(src_name)}，'
-                f'数据截至 {esc(cyc.get("pending_odds_date") or "—")}，宽度不修正）</summary>'
-                f'<p>{odds_lines}</p></details>'
+                f'<div class="odds-box">'
+                f'<div class="odds-title">待确认反弹结局概率（{date_tag}按周期历史统计，宽度不修正）</div>'
+                f'<div class="odds-body">{_render_odds_blocks(cyc["pending_odds"])}</div>'
+                f'</div>'
             )
         elif cyc.get("pending_odds_note"):
-            pending_odds_html = f'<p class="banner-note">{esc(cyc["pending_odds_note"])}</p>'
+            clean_note = re.sub(r"\S+\.md\b", "历史周期记录", str(cyc["pending_odds_note"]))
+            pending_odds_html = f'<p class="banner-note">{esc(clean_note)}</p>'
 
     return f"""
 <div class="verdict {banner_cls}">
@@ -1142,10 +1317,13 @@ def _render_status_banner(snap: dict[str, Any]) -> str:
   <div class="verdict-body">
     <div class="verdict-top">
       <div class="verdict-title">{esc(reg["cycle_label"])}<span class="owner-tag">cycle 定牛熊</span></div>
-      {pill}
     </div>
-    <div class="verdict-action">按规矩：{esc(reg["action"])}</div>
-    <div class="verdict-sub">裁决线：<strong>{esc(reg["decision_line"])}</strong></div>
+    {conclusion_html}
+    <div class="verdict-action">按周期：{esc(primary_action)}<span class="action-sep"> · </span><span class="action-line">裁决线：<strong>{esc(decision_line)}</strong></span></div>
+    <div class="verdict-strips">
+      {aux_strip}
+      {val_strip}
+    </div>
     {"".join(notes)}
     {pending_odds_html}
   </div>
@@ -1163,24 +1341,24 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
     cur = cyc["current"]
     latest_close = float(cur["latest_close"])
 
-    # Card 1: Cycle
+    # Card 1: Cycle (primary)
     cyc_sub_links: list[str] = []
     for k, lbl in (("cycle_html", "周期速览"), ("cycle_bull", "牛市报告"), ("cycle_bear", "熊市报告")):
         if links.get(k):
             cyc_sub_links.append(f'<a href="{rel_href(links[k], out_path)}">{lbl}</a>')
     cyc_state_cls = "bull" if cyc["state"] in ("bull", "pending") else "bear"
     cyc_card = f"""
-<article class="card">
-  <div class="card-head"><span class="card-dim">周期 · 定牛熊</span>{_fresh_pill(cyc["freshness"])}</div>
+<article class="card card-primary {cyc_state_cls}">
+  <div class="card-head"><span class="card-dim">周期 · 主判定（定牛熊）</span>{_fresh_pill(cyc["freshness"])}</div>
   <div class="card-val {cyc_state_cls}">{esc(br.short_cycle_cell(snap))}</div>
   <div class="card-sub">最新收盘 <strong>{fmt_num(latest_close)}</strong>（{esc(cyc["data_date"])}）</div>
   <div class="card-meta">起点 {esc(cur["start_date"])} · 极值 {fmt_num(float(cur["extreme_close"]))}（{esc(cur["extreme_date"])}）</div>
   {f'<div class="card-warn">{esc(cyc["freshness_note"])}</div>' if cyc.get("freshness_note") else ""}
-  <div class="card-foot"><span>来源：{esc(Path(cyc["source"]).name)}</span>
+  <div class="card-foot"><span>日线收盘周期</span>
   {f'<span class="card-links">{" · ".join(cyc_sub_links)}</span>' if cyc_sub_links else ""}</div>
 </article>"""
 
-    # Card 2: NH-NL Breadth
+    # Card 2: NH-NL Breadth (auxiliary, de-jargoned, no loud meter bar)
     nhnl_sub_links: list[str] = []
     for k, lbl in (("nhnl_html", "宽度速览"), ("nhnl_md", "宽度报告")):
         if links.get(k):
@@ -1193,41 +1371,36 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
             f'<div class="card-meta">{esc(nhnl.get("skip_reason") or "—")}</div>'
         )
         nhnl_fresh = _fresh_pill("无数据")
-        nhnl_src = "—"
     else:
         rev = nhnl["reviewed_state"]
         scr = nhnl["script_state"]
-        short_rev = br.SHORT_STATE_NAMES.get(rev, "")
+        short_rev = br.SHORT_STATE_NAMES.get(rev, "") or rev
         extra_f = " · 不判冲突" if not nhnl["conflict_evaluated"] else (" · 未走完" if nhnl["week_in_progress"] else "")
         nhnl_fresh = _fresh_pill(nhnl["freshness"], extra_f)
         if nhnl["override_mismatch"]:
             same_txt = "；两种状态结论相同" if nhnl.get("script_same_conclusion") else "；按复核判断"
             state_detail = f"脚本 {scr} / 复核 {rev}（{short_rev}{same_txt}）"
         else:
-            state_detail = f"{short_rev}（脚本与复核一致）"
+            state_detail = "脚本与复核一致 · 仅辅助提示拐点"
         ratio_line = ""
-        meter_html = ""
         if nhnl.get("latest_ratio") is not None:
             ratio_line = (
                 f'周比率 <strong>{fmt_signed(nhnl["latest_ratio"])}</strong> · '
                 f'新高 {nhnl["latest_nh"]} / 新低 {nhnl["latest_nl"]}'
             )
-            meter_html = rnh.ratio_meter(nhnl["latest_ratio"])
         nhnl_body = (
-            f'<div class="card-val">{esc(rev)} <span class="val-sub">{esc(short_rev)}</span></div>'
+            f'<div class="card-val card-val-aux">{esc(short_rev)} <span class="val-sub">{esc(rev)}</span></div>'
             f'<div class="card-sub">{esc(state_detail)}</div>'
             f'{f"<div class=\"card-meta\">{ratio_line}</div>" if ratio_line else ""}'
-            f'{meter_html}'
             f'<div class="card-meta">数据日期：{esc(nhnl["data_date"] or "—")}</div>'
             + (f'<div class="card-warn">{esc(nhnl["skip_reason"])}</div>' if nhnl.get("skip_reason") else "")
         )
-        nhnl_src = Path(nhnl["source"]).name if nhnl["source"] != "—" else "—"
 
     nhnl_card = f"""
-<article class="card">
-  <div class="card-head"><span class="card-dim">宽度 · 提示拐点</span>{nhnl_fresh}</div>
+<article class="card card-aux">
+  <div class="card-head"><span class="card-dim">宽度 · 辅助参考</span>{nhnl_fresh}</div>
   {nhnl_body}
-  <div class="card-foot"><span>来源：{esc(nhnl_src)}</span>
+  <div class="card-foot"><span>成分股 52 周新高/新低</span>
   {f'<span class="card-links">{" · ".join(nhnl_sub_links)}</span>' if nhnl_sub_links else ""}</div>
 </article>"""
 
@@ -1248,7 +1421,7 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
         pct_text = f'{val["percentile"]:.1f}% 分位' if val.get("percentile") is not None else "样本不足"
         val_fresh = _fresh_pill(val["freshness"], " · 仍展示" if val["freshness"] == "过期" else "")
         val_body = (
-            f'<div class="card-val">{val["latest_pe"]:.1f}x <span class="val-sub">{esc(val["window_label"])} {esc(pct_text)}</span></div>'
+            f'<div class="card-val card-val-val">{val["latest_pe"]:.1f}x <span class="val-pct">{esc(val["window_label"])} {esc(pct_text)}</span></div>'
             f'<div class="card-sub">估值仅展示，不调整结论或动作</div>'
             f'<div class="card-meta">观测日：{esc(val["data_date"] or "—")}</div>'
             + (f'<div class="card-warn">{esc(val["cyclical_note"])}</div>' if val.get("cyclical_note") else "")
@@ -1256,24 +1429,34 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
         )
 
     val_card = f"""
-<article class="card">
-  <div class="card-head"><span class="card-dim">估值 · 仅展示</span>{val_fresh}</div>
+<article class="card card-val-card">
+  <div class="card-head"><span class="card-dim">估值 · 10年分位（仅展示）</span>{val_fresh}</div>
   {val_body}
-  <div class="card-foot"><span>来源：{esc(Path(val["source"]).name)}</span>{val_link_html}</div>
+  <div class="card-foot"><span>10 年估值序列</span>{val_link_html}</div>
 </article>"""
 
     return f'<div class="cards">{cyc_card}{nhnl_card}{val_card}</div>'
 
 
+SKILL_ID_RE = re.compile(r"`?(?:monitor-index-cycle|monitor-nhnl-bottom|monitor-index-valuation|monitor-market-regime)`?")
+
+
+def _sanitize_reader_text(text: str) -> str:
+    cleaned = SKILL_ID_RE.sub("价格周期规则", text)
+    cleaned = re.sub(r"`?[\w.-]+\.(?:md|csv|json)`?", "", cleaned)
+    return cleaned.strip()
+
+
 def _render_takeaways(takeaways: list[tuple[str, str]]) -> str:
     items: list[str] = []
     for i, (head, detail) in enumerate(takeaways, 1):
-        body = (
-            f'<details><summary>{inline_md(head)}</summary><p>{inline_md(detail)}</p></details>'
-            if detail
-            else f'<p class="solo">{inline_md(head)}</p>'
+        clean_head = _sanitize_reader_text(head)
+        clean_detail = _sanitize_reader_text(detail) if detail else ""
+        detail_html = f'<p class="tk-detail">{inline_md(clean_detail)}</p>' if clean_detail else ""
+        items.append(
+            f'<li><span class="num">{i}</span>'
+            f'<div class="tk-body"><div class="tk-head">{inline_md(clean_head)}</div>{detail_html}</div></li>'
         )
-        items.append(f'<li><span class="num">{i}</span>{body}</li>')
     return f'<h3>一分钟白话速读</h3><ol class="takeaways">{"".join(items)}</ol>'
 
 
@@ -1311,8 +1494,8 @@ def _render_rule_matrix(snap: dict[str, Any]) -> str:
     )
 
     headers = "".join(
-        f'<th scope="col" title="{esc(br.SHORT_STATE_NAMES[s])}">{esc(s)}<span class="th-sub">'
-        f'{esc(br.SHORT_STATE_NAMES[s].replace("宽度", ""))}</span></th>'
+        f'<th scope="col" title="{esc(br.SHORT_STATE_NAMES[s])}">'
+        f'{esc(br.SHORT_STATE_NAMES[s].replace("宽度", ""))}<span class="th-sub">{esc(s)}</span></th>'
         for s in br.NHNL_STATES
     )
 
@@ -1350,24 +1533,36 @@ def _render_rule_matrix(snap: dict[str, Any]) -> str:
         rows_html.append(f'<tr class="{row_cls}">{"".join(cells)}</tr>')
 
     if evaluated:
+        hit_label = f'{br.CYCLE_LABELS[cyc_state]} × {_human_nhnl_state(active_nhnl)}'
+        hit_outcome = reg["prompt"] or (reg["relation"] if reg["relation"] == "一致" else "无信号")
+        summary_tail = f'当前命中：{hit_label} → {hit_outcome}'
         status_caption = (
-            f'当前命中 <strong>{esc(br.CYCLE_LABELS[cyc_state])} × {esc(active_nhnl)}</strong>'
+            f'当前命中 <strong>{esc(hit_label)}</strong>'
             + (f'（脚本判定 <code>{esc(script_nhnl)}</code> 以虚线框标出，按人工复核判断）' if script_nhnl else "")
             + (f' · {esc(reg["filter_note"])}' if reg.get("filter_note") else "")
         )
     else:
-        status_caption = f'当前处于 <strong>{esc(br.CYCLE_LABELS[cyc_state])}</strong>，宽度{esc("无数据" if not nhnl["available"] else "跨周过期")}，未定位具体宽度格，不判冲突。'
+        reason = "无数据" if not nhnl["available"] else "跨周过期"
+        summary_tail = f'当前处于 {br.CYCLE_LABELS[cyc_state]}，宽度{reason}，未判冲突'
+        status_caption = f'当前处于 <strong>{esc(br.CYCLE_LABELS[cyc_state])}</strong>，宽度{esc(reason)}，未定位具体宽度格，不判冲突。'
 
     return f"""
-<h3>冲突规则矩阵（27 格全定义）</h3>
-<p class="matrix-note">{status_caption}</p>
-<div class="matrix-wrap">
-  <table class="matrix">
-    <thead><tr><th class="corner">cycle \\ 宽度</th>{headers}</tr></thead>
-    <tbody>{"".join(rows_html)}</tbody>
-  </table>
-</div>
-{_bullet_box("冲突解读（当前格）", conflict) if conflict else ""}"""
+<details class="matrix-appendix">
+  <summary>
+    <span class="appendix-title">附录：冲突规则矩阵（27 格全定义）</span>
+    <span class="appendix-sub">{esc(summary_tail)} · 点击展开核对</span>
+  </summary>
+  <div class="appendix-body">
+    {_bullet_box("冲突解读（当前格）", conflict) if conflict else ""}
+    <p class="matrix-note">{status_caption}</p>
+    <div class="matrix-wrap">
+      <table class="matrix">
+        <thead><tr><th class="corner">cycle \\ 宽度</th>{headers}</tr></thead>
+        <tbody>{"".join(rows_html)}</tbody>
+      </table>
+    </div>
+  </div>
+</details>"""
 
 
 def _render_price_ladder(snap: dict[str, Any]) -> str:
@@ -1400,12 +1595,7 @@ def _render_price_ladder(snap: dict[str, Any]) -> str:
             f'（此后再创本轮新高也确认升级为新牛市）</p>'
         )
 
-    triggers = snap["nhnl"].get("non_price_triggers") or []
-    trig_items = (
-        "".join(f"<li>{inline_md(t)}</li>" for t in triggers)
-        if triggers
-        else '<li class="muted">无数据（暂无宽度触发器）</li>'
-    )
+    review_items = "".join(f"<li>{inline_md(item)}</li>" for item in br.next_review_items(snap))
 
     return f"""
 <h3>关键价位梯子</h3>
@@ -1417,12 +1607,107 @@ def _render_price_ladder(snap: dict[str, Any]) -> str:
 </div>
 {settle_html}
 <p class="ladder-note">估值分位点位公式：<code>P/E 观测日收盘 × 目标分位 P/E ÷ 观测 P/E</code>（假设盈利不变，仅展示）。</p>
-<div class="two-col">
-  <div class="sub-box">
-    <div class="sub-box-title">NH-NL 非点位触发条件</div>
-    <ul class="bullet-list">{trig_items}</ul>
-  </div>
-  {_bullet_box("下次复查条件", br.next_review_items(snap))}
+<div class="sub-box">
+  <div class="sub-box-title">下次复查条件</div>
+  <ul class="bullet-list">{review_items}</ul>
+</div>"""
+
+
+def _render_breadth_section(
+    snap: dict[str, Any],
+    breadth_html: str,
+    breadth_weeks: pd.DataFrame | None,
+) -> str:
+    """Auxiliary NH-NL breadth section: concise data summary strip + weekly chart + non-price triggers."""
+    nhnl = snap["nhnl"]
+    n_uni = nhnl.get("n_universe") or snap["index"]["nominal_constituents"]
+    eq = bn.abs_thresholds(n_uni)
+
+    if not nhnl["available"]:
+        summary_html = (
+            '<div class="nhnl-summary empty">'
+            '<div class="ns-item"><span class="ns-k">宽度状态</span><strong class="ns-v muted">无数据</strong>'
+            f'<span class="ns-s">{esc(nhnl.get("skip_reason") or "未找到宽度缓存或报告，不判冲突")}</span></div>'
+            '</div>'
+        )
+    else:
+        rev = nhnl["reviewed_state"]
+        scr = nhnl["script_state"]
+        state_title = _human_nhnl_state(rev)
+        if nhnl["override_mismatch"]:
+            state_sub = f"脚本 {scr} / 复核 {rev}（按复核）"
+        elif not nhnl["conflict_evaluated"]:
+            state_sub = "跨周过期 · 不判冲突"
+        elif nhnl["week_in_progress"]:
+            state_sub = f"截至 {nhnl['data_date']} · 本周未走完"
+        else:
+            state_sub = f"截至 {nhnl['data_date']} · 脚本与复核一致"
+
+        latest_ratio = nhnl.get("latest_ratio")
+        if latest_ratio is not None:
+            nh_val = f'{nhnl["latest_nh"]} / {nhnl["latest_nl"]} 家次'
+            nh_sub = f'样本 {n_uni} 只（新高 / 新低）'
+            ratio_val = fmt_signed(float(latest_ratio))
+
+            # Recent 4-week range & previous week comparison when weekly series is available
+            ratio_sub_parts: list[str] = []
+            if breadth_weeks is not None and len(breadth_weeks) >= 2:
+                prev_r = float(breadth_weeks["ratio"].iloc[-2])
+                delta_r = float(latest_ratio) - prev_r
+                ratio_sub_parts.append(f"较上周 {fmt_signed(delta_r)}")
+            if breadth_weeks is not None and not breadth_weeks.empty:
+                r4 = breadth_weeks["ratio"].tail(4)
+                ratio_sub_parts.append(f"近4周 {fmt_signed(float(r4.min()))} ~ {fmt_signed(float(r4.max()))}")
+            ratio_sub = " · ".join(ratio_sub_parts) if ratio_sub_parts else "5 日滚动净值比率"
+
+            r_num = float(latest_ratio)
+            if r_num >= bn.RATIO_BULL_CONFIRM:
+                gap_val = "已达宽度确认线"
+            elif r_num <= bn.RATIO_CAPITULATION:
+                gap_val = "已触及投降线"
+            else:
+                to_confirm = bn.RATIO_BULL_CONFIRM - r_num
+                to_cap = r_num - bn.RATIO_CAPITULATION
+                gap_val = f"距确认差 {to_confirm:.3f} · 距投降 {to_cap:.3f}"
+            gap_sub = (
+                f'确认 {fmt_signed(bn.RATIO_BULL_CONFIRM)}（≈+{eq["bull_confirm"]:.0f}） · '
+                f'投降 {fmt_signed(bn.RATIO_CAPITULATION)}（≈{eq["capitulation"]:.0f}）'
+            )
+        else:
+            nh_val = "—"
+            nh_sub = f"样本 {n_uni} 只（读自报告，无 CSV 明细）"
+            ratio_val = "—"
+            ratio_sub = "缺少 nhnl_daily CSV"
+            gap_val = "—"
+            gap_sub = (
+                f'确认 {fmt_signed(bn.RATIO_BULL_CONFIRM)}（≈+{eq["bull_confirm"]:.0f}） · '
+                f'投降 {fmt_signed(bn.RATIO_CAPITULATION)}（≈{eq["capitulation"]:.0f}）'
+            )
+
+        summary_html = f"""
+<div class="nhnl-summary" aria-label="NH-NL 宽度简述数据">
+  <div class="ns-item"><span class="ns-k">当前宽度状态</span><strong class="ns-v">{esc(state_title)}</strong><span class="ns-s">{esc(state_sub)}</span></div>
+  <div class="ns-item"><span class="ns-k">本周新高 / 新低</span><strong class="ns-v">{esc(nh_val)}</strong><span class="ns-s">{esc(nh_sub)}</span></div>
+  <div class="ns-item"><span class="ns-k">周宽度比率</span><strong class="ns-v">{esc(ratio_val)}</strong><span class="ns-s">{esc(ratio_sub)}</span></div>
+  <div class="ns-item"><span class="ns-k">距关键阈值</span><strong class="ns-v">{esc(gap_val)}</strong><span class="ns-s">{esc(gap_sub)}</span></div>
+</div>"""
+
+    triggers = nhnl.get("non_price_triggers") or []
+    trig_items = (
+        "".join(f"<li>{inline_md(t)}</li>" for t in triggers)
+        if triggers
+        else '<li class="muted">无数据（暂无宽度触发器）</li>'
+    )
+
+    return f"""
+<h3>宽度辅助参考（NH-NL）</h3>
+{summary_html}
+<div class="aux-chart-wrap">
+  {breadth_html}
+</div>
+<div class="sub-box compact-box">
+  <div class="sub-mini-title">NH-NL 非点位触发条件</div>
+  <ul class="bullet-list compact">{trig_items}</ul>
 </div>"""
 
 
@@ -1438,6 +1723,7 @@ def render_page(
     links: dict[str, Path | None],
     out_path: Path,
     takeaways: list[tuple[str, str]] | None = None,
+    conclusion: list[str] | None = None,
 ) -> str:
     idx = snap["index"]
     cyc = snap["cycle"]
@@ -1462,7 +1748,7 @@ def render_page(
 </head>
 <body>
 <main>
-  <p class="eyebrow">大盘体检速览 · cycle 定牛熊 · NH-NL 提示拐点 · 估值仅展示 · 不打分</p>
+  <p class="eyebrow">大盘体检速览 · cycle 定牛熊 · NH-NL 辅助提示拐点 · 估值仅展示 · 不打分</p>
   <section class="panel">
     <header class="panel-head">
       <div>
@@ -1472,17 +1758,17 @@ def render_page(
       </div>
       {_render_header_links(links, out_path)}
     </header>
-    {_render_status_banner(snap)}
     {_render_reading_cards(snap, links, out_path)}
+    {_render_status_banner(snap, conclusion)}
     {_render_takeaways(used_takeaways)}
-    <h3>三维走势图</h3>
+    <h3>价格与估值走势（cycle 周期 · 10年 P/E 分位）</h3>
     <div class="charts">
       {price_html}
-      {breadth_html}
       {val_html}
     </div>
-    {_render_rule_matrix(snap)}
     {_render_price_ladder(snap)}
+    {_render_breadth_section(snap, breadth_html, chart_series["breadth_weeks"])}
+    {_render_rule_matrix(snap)}
   </section>
   <footer>
     口径：cycle 定牛熊（收盘价 ±20% 反转 + 180 天失败反弹作废）；NH-NL 仅辅助提示拐点（不独立宣称牛熊，不修改作废概率）；估值 10 年分位仅展示，不打分、不调整结论或动作。<br>
@@ -1530,20 +1816,45 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .verdict-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .verdict-title{font-size:21px;font-weight:700;display:inline-flex;align-items:center;gap:8px}
 .owner-tag{font-size:11px;font-weight:500;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:var(--surface)}
-.prompt-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--line)}
-.prompt-pill.warn{border-color:var(--warning);background:color-mix(in srgb,var(--warning) 16%,transparent);color:var(--warn-ink)}
-.prompt-pill.watch{border-color:var(--warning);border-style:dashed;background:color-mix(in srgb,var(--warning) 10%,transparent);color:var(--warn-ink)}
-.prompt-pill.critical{border-color:var(--critical);background:color-mix(in srgb,var(--critical) 15%,transparent);color:var(--crit-ink)}
-.prompt-pill.good{border-color:var(--good);background:color-mix(in srgb,var(--good) 12%,transparent);color:var(--good-ink)}
-.prompt-pill.muted{color:var(--muted);background:var(--surface)}
-.verdict-action{margin-top:6px;font-size:16px;font-weight:650}
-.verdict-sub{margin-top:2px;font-size:14px;color:var(--muted)}.verdict-sub strong{color:var(--text)}
+.ai-conclusion{margin:10px 0 12px;padding:12px 14px;border-radius:10px;background:var(--surface);border:1.5px solid color-mix(in srgb,var(--bull) 45%,var(--line));box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.verdict.bear .ai-conclusion{border-color:color-mix(in srgb,var(--bear) 45%,var(--line))}
+.conclusion-head{margin-bottom:6px}
+.conclusion-badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em;background:var(--bull);color:#fff}
+.verdict.bear .conclusion-badge{background:var(--bear)}
+.conclusion-lead{margin:0;font-size:15.5px;line-height:1.65;color:var(--text)}
+.conclusion-list{margin:8px 0 0;padding-left:18px;display:grid;gap:4px;font-size:13.5px;line-height:1.55;color:var(--muted)}
+.conclusion-list strong{color:var(--text)}
+.verdict-action{margin-top:6px;font-size:14.5px;font-weight:650;line-height:1.5}
+.action-sep{color:var(--muted);font-weight:400}
+.action-line{font-weight:500;color:var(--muted)}.action-line strong{color:var(--text)}
+.verdict-strips{display:grid;gap:6px;margin-top:8px}
+.aux-strip{padding:7px 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--muted);display:flex;align-items:flex-start;gap:6px;line-height:1.5}
+.aux-strip strong{color:var(--text)}
+.aux-strip.val-strip{border-color:color-mix(in srgb,var(--val) 32%,var(--line));background:color-mix(in srgb,var(--val) 5%,var(--surface));color:var(--muted)}
+.aux-strip.val-strip strong{color:var(--text)}
+.aux-strip.warn{border-color:color-mix(in srgb,var(--warning) 80%,var(--line));background:color-mix(in srgb,var(--warning) 14%,var(--surface));color:var(--warn-ink)}
+.aux-strip.warn strong{color:var(--warn-ink)}
+.aux-strip.critical{border-color:color-mix(in srgb,var(--critical) 80%,var(--line));background:color-mix(in srgb,var(--critical) 14%,var(--surface));color:var(--crit-ink)}
+.aux-strip.critical strong{color:var(--crit-ink)}
+.aux-strip.subtle{border-color:var(--line);background:var(--surface-alt);color:var(--muted)}
+.aux-strip.watch-subtle{border-color:var(--line);border-style:dashed;background:var(--surface-alt);color:var(--muted)}
+.aux-strip.good-subtle{border-color:color-mix(in srgb,var(--good) 40%,var(--line));background:color-mix(in srgb,var(--good) 6%,var(--surface));color:var(--good-ink)}
+.aux-strip.muted{border-color:transparent;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--muted)}
 .banner-note{margin:6px 0 0;font-size:13px;color:var(--muted);display:flex;align-items:flex-start;gap:6px}
 .banner-note.warn-text{color:var(--warn-ink);font-weight:500}
-.odds-box{margin-top:8px;font-size:13px;color:var(--muted)}.odds-box summary{cursor:pointer;font-weight:600;color:var(--text)}
-.odds-box p{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line)}
-.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}
-.card{display:flex;flex-direction:column;gap:4px;padding:13px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
+.odds-box{margin-top:8px;padding:9px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}
+.odds-title{font-weight:650;color:var(--text);margin-bottom:4px}
+.odds-body{display:grid;gap:3px}
+.odds-p{margin:1px 0;color:var(--text);line-height:1.5}
+.odds-more{margin-top:4px;font-size:12.5px;color:var(--muted)}
+.odds-more>summary{cursor:pointer;color:var(--bull);font-weight:500}
+.odds-list{margin:6px 0 2px;padding-left:18px;display:grid;gap:3px;line-height:1.5;color:var(--muted)}
+.cards{display:grid;grid-template-columns:1.25fr 1fr 1.15fr;gap:12px;margin:14px 0}
+.card{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
+.card-primary{background:var(--surface);border-left:4px solid var(--bull)}
+.card-primary.bear{border-left-color:var(--bear)}
+.card-val-card{background:var(--surface);border-left:4px solid var(--val)}
+.card-aux{opacity:.95}
 .card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .card-dim{font-size:13px;font-weight:600;color:var(--muted)}
 .fresh{font-size:11px;padding:1px 7px;border-radius:999px;font-weight:600;white-space:nowrap}
@@ -1551,26 +1862,32 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .fresh.warn{background:color-mix(in srgb,var(--warning) 18%,transparent);color:var(--warn-ink)}
 .fresh.muted{background:var(--line);color:var(--muted)}
 .card-val{font-size:21px;font-weight:700;line-height:1.3;margin-top:2px;font-variant-numeric:tabular-nums}
+.card-val.card-val-aux{font-size:18px;font-weight:650}
+.card-val.card-val-val{font-size:20px;font-weight:700}
 .card-val.bull{color:var(--bull)}.card-val.bear{color:var(--crit-ink)}.card-val.muted{color:var(--muted)}
-.val-sub{font-size:14px;font-weight:500;color:var(--muted)}
+.val-sub{font-size:13px;font-weight:500;color:var(--muted)}
+.val-pct{font-size:14px;font-weight:650;color:var(--val)}
 .card-sub{font-size:13px;color:var(--text)}.card-meta{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .card-warn{font-size:12px;color:var(--warn-ink);margin-top:2px}
 .card-foot{margin-top:auto;padding-top:8px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .card-links a{color:var(--bull);text-decoration:none}.card-links a:hover{text-decoration:underline}
-.meter{position:relative;height:7px;margin:6px 0 2px;border-radius:4px;background:var(--line)}
-.meter-zone{position:absolute;top:0;bottom:0;border-radius:4px}.meter-zone.neg{background:color-mix(in srgb,var(--neg) 45%,transparent)}
-.meter-zone.pos{background:color-mix(in srgb,var(--pos) 45%,transparent)}
-.meter-zero{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--muted)}
-.meter-needle{position:absolute;top:-4px;width:4px;height:15px;margin-left:-2px;border-radius:2px;background:var(--text)}
-.meter-legend{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 h3{font-size:16px;margin:22px 0 10px}
-.takeaways{list-style:none;padding:0;margin:0;display:grid;gap:8px}
-.takeaways li{display:flex;gap:10px;align-items:flex-start}
-.num{flex:none;width:22px;height:22px;border-radius:50%;background:var(--text);color:var(--surface);font-size:12px;display:flex;align-items:center;justify-content:center;margin-top:2px}
-.takeaways details,.takeaways .solo{flex:1;margin:0}
-.takeaways summary{cursor:pointer;font-weight:600}.takeaways details p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.takeaways{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.takeaways li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-alt)}
+.num{flex:none;width:21px;height:21px;border-radius:50%;background:var(--text);color:var(--surface);font-size:11.5px;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.tk-body{flex:1;min-width:0}
+.tk-head{font-weight:650;font-size:14px;line-height:1.45}
+.tk-detail{margin:3px 0 0;color:var(--muted);font-size:13px;line-height:1.5}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;padding:1px 4px;border-radius:4px;background:var(--surface-alt);border:1px solid var(--line)}
 .charts{display:grid;gap:14px}
+.aux-chart-wrap .chart{background:var(--surface-alt)}
+.nhnl-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 12px}
+.nhnl-summary.empty{grid-template-columns:1fr}
+.ns-item{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-alt);font-variant-numeric:tabular-nums}
+.ns-k{font-size:11px;color:var(--muted);font-weight:600}
+.ns-v{font-size:15px;font-weight:700;color:var(--text);line-height:1.35}
+.ns-v.muted{color:var(--muted)}
+.ns-s{font-size:11px;color:var(--muted);line-height:1.4}
 .chart{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .chart figcaption{font-size:13px;color:var(--muted);margin-bottom:4px;font-weight:500}
 .chart>svg{width:100%;height:auto;display:block;overflow:visible}
@@ -1598,7 +1915,16 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .rlabel.line-bull{fill:var(--bull);font-weight:600}.rlabel.line-bear{fill:var(--crit-ink);font-weight:600}.rlabel.line-val{fill:var(--val);font-weight:600}
 .rlabel.line-muted{fill:var(--muted)}.rlabel.line-latest{fill:var(--text);font-weight:700}
 .hit{fill:transparent;cursor:crosshair}.cursor{stroke:var(--text);stroke-width:1;opacity:0;pointer-events:none}
-.matrix-note{margin:0 0 8px;font-size:13px;color:var(--muted)}.matrix-note strong{color:var(--text)}
+.matrix-appendix{margin-top:20px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
+.matrix-appendix>summary{cursor:pointer;padding:11px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;list-style:none;font-size:13px;color:var(--muted)}
+.matrix-appendix>summary::-webkit-details-marker{display:none}
+.matrix-appendix>summary::before{content:"▸";display:inline-block;margin-right:6px;transition:transform .15s ease;color:var(--muted)}
+.matrix-appendix[open]>summary::before{transform:rotate(90deg)}
+.appendix-title{font-weight:650;color:var(--text);margin-right:auto}
+.appendix-sub{font-size:12px;color:var(--muted)}
+.appendix-body{padding:4px 14px 14px;border-top:1px solid var(--line)}
+.appendix-body .sub-box{margin-top:10px;background:var(--surface)}
+.matrix-note{margin:12px 0 8px;font-size:13px;color:var(--muted)}.matrix-note strong{color:var(--text)}
 .matrix-wrap,.table-wrap{overflow-x:auto}
 table.matrix{width:100%;min-width:780px;border-collapse:separate;border-spacing:4px;font-size:12px}
 table.matrix th{padding:6px 5px;text-align:center;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line)}
@@ -1636,14 +1962,16 @@ tr.ladder-latest td{background:color-mix(in srgb,var(--bull) 8%,transparent)}
 .kind-pill.k-val{background:color-mix(in srgb,var(--val) 14%,transparent);color:var(--val)}
 .ladder-note{margin:8px 0 0;font-size:13px;color:var(--muted)}
 .sub-box{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
+.sub-box.compact-box{margin-top:10px;padding:10px 12px}
 .sub-box-title{font-size:14px;font-weight:650;margin-bottom:6px}
+.sub-mini-title{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
 .bullet-list{margin:0;padding-left:18px;font-size:14px;display:grid;gap:4px}
+.bullet-list.compact{font-size:13px;color:var(--muted);gap:3px}
 .bullet-list li.muted{color:var(--muted);list-style:none;margin-left:-18px}
-.two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-.two-col .sub-box{margin-top:0}
 #tip{position:fixed;pointer-events:none;z-index:9;display:none;max-width:260px;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);box-shadow:0 4px 16px rgba(0,0,0,.15);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}
 footer{margin-top:24px;color:var(--muted);font-size:13px}
-@media (max-width:860px){.cards{grid-template-columns:1fr}.two-col{grid-template-columns:1fr}}
+@media (max-width:860px){.cards{grid-template-columns:1fr}.takeaways{grid-template-columns:1fr}.nhnl-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.nhnl-summary{grid-template-columns:1fr}}
 @media (max-width:640px){.panel{padding:16px}.links{justify-content:flex-start}}
 """
 
@@ -1697,6 +2025,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cycle-html", type=Path)
     parser.add_argument("--cycle-bear-report", type=Path)
     parser.add_argument("--valuation-report", type=Path)
+    parser.add_argument("--conclusion", help="optional AI-synthesized conclusion text overriding the report section")
     parser.add_argument("--output", type=Path, help="HTML output path (existing files get a (1) suffix)")
     return parser
 
@@ -1746,18 +2075,25 @@ def run(argv: list[str] | None = None) -> Path:
             _pin_report_inputs(args, parsed_report, kwargs)
         snap = br.build_snapshot(code, **kwargs)
 
-    # Only quote the Markdown takeaways when they describe the same data cutoff as the snapshot.
+    # Only quote the Markdown takeaways & AI conclusion when they describe the same data cutoff as the snapshot.
     takeaways: list[tuple[str, str]] | None = None
-    if parsed_report and parsed_report["takeaways"]:
+    conclusion: list[str] | None = None
+    if args.conclusion:
+        conclusion = [ln for ln in args.conclusion.splitlines() if ln.strip()]
+    if parsed_report:
         report_date = parsed_report.get("data_date")
-        if report_date in (None, snap["cycle"]["data_date"]):
-            takeaways = parsed_report["takeaways"]
-        else:
-            print(
-                f"warning: {args.report.name} 行情数据截至 {report_date}，与本次快照 {snap['cycle']['data_date']} 不一致；"
-                "白话速读改用快照重新生成。",
-                file=sys.stderr,
-            )
+        same_cutoff = report_date in (None, snap["cycle"]["data_date"])
+        if parsed_report["takeaways"]:
+            if same_cutoff:
+                takeaways = parsed_report["takeaways"]
+            else:
+                print(
+                    f"warning: {args.report.name} 行情数据截至 {report_date}，与本次快照 {snap['cycle']['data_date']} 不一致；"
+                    "白话速读改用快照重新生成。",
+                    file=sys.stderr,
+                )
+        if conclusion is None and parsed_report.get("conclusion") and same_cutoff:
+            conclusion = parsed_report["conclusion"]
 
     default_out = (
         args.report.with_suffix(".html")
@@ -1790,6 +2126,7 @@ def run(argv: list[str] | None = None) -> Path:
         links=links,
         out_path=out_path,
         takeaways=takeaways,
+        conclusion=conclusion,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html_text, encoding="utf-8")

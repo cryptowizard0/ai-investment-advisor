@@ -58,10 +58,14 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py 
 - 明确指定周状态：`--week-in-progress` 或 `--week-complete`（默认按日期自动判断）。
 - 输出结构化 JSON：`--format json`。
 
-### 第 3 步：核对成稿并生成 HTML 速览页
+### 第 3 步：由 AI 撰写「核心结论」、核对成稿并生成 HTML 速览页
 
-- 模板见 `assets/report-template.md`，确保完整包含：0. 适用范围标注、1. 一分钟白话速读（3–5 条）、2. 阶段卡、3. 三维读数卡、4. 冲突解读（有提示 / 待观察 / 过滤说明时）、5. 关键价位梯子（含 `转牛观察日` 与梯子下方的 NH-NL 非点位触发条件）、6. 下次复查条件、7. 可选多指数对照、8. 免责声明。
-- Markdown 成稿落盘后，运行离线 HTML 速览页渲染脚本（只读本地缓存，不联网，自动链接回 `.md` 与已存在的子报告）：
+- 模板见 `assets/report-template.md`，确保完整包含：0. 适用范围标注、**核心结论（AI 一句话总结 + 2–3 条核心锚点）**、1. 一分钟白话速读（3–5 条）、2. 阶段卡、3. 三维读数卡、4. 冲突解读（有提示 / 待观察 / 过滤说明时）、5. 关键价位梯子（含 `转牛观察日` 与梯子下方的 NH-NL 非点位触发条件）、6. 下次复查条件、7. 可选多指数对照、8. 免责声明。
+- **固化步骤（AI 总结 `## 核心结论`）**：`build_regime.py --write` 会生成带默认占位结论的 Markdown 初稿；**在运行 `render_regime_html.py` 之前，agent 必须结合本次周期定性、裁决线点位、10 年估值分位、宽度状态与待确认反弹结局概率（若有）润色/改写 `## 核心结论`**，要求：
+  1. **首段一句话直答**：说清现在处于牛市 / 熊市 / 疑似见底后的反弹检验期（牛市待确认）；若为待确认阶段，直接引用 cycle 报告中的粗略概率区间（如「升级为新牛市约 70%（60%～80%），反弹作废约 30%」），**严禁自创概率或用宽度修正概率**；
+  2. **下附 2–3 条短锚点**：点明坐实条件、证伪点位及决定走向的核心变量（如盈利是否拐头）；
+  3. **网页阅读友好**：面向只看 HTML 页面的读者，**严禁在结论中出现 `.md` / `.csv` / `.json` 等文件名引用**，不输出置信度打分，不修改既有周期状态或动作规则。
+- Markdown 成稿定稿后，运行离线 HTML 速览页渲染脚本（只读本地缓存，不联网，自动提取 `## 核心结论` 醒目渲染在三维读数卡下方的说明框顶部，并链接回文字版报告与已存在的子报告）：
 
 ```bash
 python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_html.py \
@@ -70,7 +74,7 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
 
 - `--report` 模式按报告头部隐藏标记 `<!-- regime-inputs: … -->`（无标记的旧报告退回 `行情数据截至`）钉住原报告的行情 / 宽度截止日重建快照，缓存后续更新也不会让 HTML 与所链 `.md` 结论错位；显式传入的 `--as-of` 等参数优先。
 - 也支持直接传 `--code SOX` 或 `--snapshot-json <path>`；此时自动链接同日、同行情截止日的 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（取最新修订版）。缺数据时显示「无数据」占位，且不挂该维度的子报告链接；子报告链接只取分析日及之前的文件。
-- HTML 只覆盖单一指数：「冲突解读」并入规则矩阵下方（解释当前格），「下次复查条件」并入价位梯子旁；多指数对照只在 Markdown（`build_regime.py --compare`）中输出。
+- HTML 只覆盖单一指数：顶部先展示三维读数卡（突出周期主判定与 10 年估值分位），紧接说明框顶部醒目展示 AI 撰写的「核心结论」（自动读取报告 `## 核心结论` 段落），下方精简配齐周期主动作与裁决线、分层宽度辅助提示（仅强宽度信号高亮，状态说明/待观察/未验证保持低对比）、估值分位说明及精简展开的待确认反弹结局概率（长历史背景收纳为次级展开，不暴露 `.md` 文件名）；随后为直接展开且零内部术语（不出现 `monitor-index-cycle` 等 skill 名）的白话速读、全宽价格主图与 10 年 TTM P/E 估值分位图、关键价位梯子与下次复查条件、独立的「宽度辅助参考（NH-NL）」区块（简述数据条 + 周比率图 + 非点位触发条件），27 格冲突矩阵（含当前格冲突解读）默认折叠收纳至页面底部附录；多指数对照只在 Markdown（`build_regime.py --compare`）中输出。
 - 在 agent 会话中交付生成的中文 Markdown 报告与 HTML 速览页路径及核心摘要；如需补充人工复核背景，仅引用子报告既有事实，不修改周期状态、提示类别、动作或作废概率。
 
 ### 第 4 步：验收检查
@@ -81,6 +85,7 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
 - [ ] 待确认反弹的结局概率直接引用 cycle 报告，未被宽度修正。
 - [ ] nhnl 与 cycle 不在同一周时标「过期」且未判冲突；脚本与复核状态不一致时两者都列出并按复核判断。
 - [ ] 估值仅展示 10 年分位与失真提示（盈利周期股固定提醒），未影响结论或动作。
+- [ ] 已由 AI 撰写/润色 `## 核心结论`（一句话直答当前所处阶段与粗略概率/核心动作 + 2–3 条关键锚点，无 `.md` 文件名引用），并在 HTML 说明框顶部醒目展示。
 - [ ] 已写入 `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md` 与 `.html`（未覆盖旧文件，HTML 自包含且链接可打开）。
 
 ## Output Requirements
@@ -95,5 +100,5 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
 - `assets/report-template.md`：第一期 Markdown 报告模板。
 - `references/regime-rules.md`：七条原则、27 种冲突矩阵、6 条细则、价位梯子与历史回放依据/局限。
 - `scripts/build_regime.py`：只读汇总脚本（适用范围校验、日期对齐、冲突规则、价位梯子、Markdown/JSON 输出）。
-- `scripts/render_regime_html.py`：离线单文件 HTML 速览页渲染器（状态横幅、代表范围徽标、三维读数卡、价格主图、宽度副图、估值副图、27 格冲突矩阵（含当前格冲突解读）、价位梯子（含 NH-NL 非点位触发与下次复查条件）、白话速读，链接回 md 与子报告；快照参数与 `build_regime.py` 共用同一套 CLI 定义）。
+- `scripts/render_regime_html.py`：离线单文件 HTML 速览页渲染器（代表范围徽标、顶部三维读数卡、主次分离的状态横幅、白话速读、全宽价格主图与 10 年估值分位图、价位梯子与下次复查条件、NH-NL 宽度辅助参考区块（简述数据条 + 周比率图 + 非点位触发）、页面底部默认折叠的 27 格冲突矩阵附录，链接回 md 与子报告；快照参数与 `build_regime.py` 共用同一套 CLI 定义）。
 - `scripts/replay_regime.py`：历史回放脚本（复用 `calculate_cycles.detect()` 与 `build_nhnl.classify()` 复现统计）。
