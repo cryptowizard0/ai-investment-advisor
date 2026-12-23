@@ -390,7 +390,7 @@ h1{margin:0;font-size:22px;line-height:1.3}.meta{margin:3px 0 0;color:var(--mute
 .verdict-title{font-size:20px;font-weight:650}.verdict-lead{font-weight:600;font-size:16px}.verdict-sub{color:var(--muted);font-size:14px}
 .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.tile{padding:12px 14px;border:1px solid var(--line);border-radius:10px}
 .tile-name{font-size:13px;color:var(--muted)}.price{font-size:26px;font-weight:650;line-height:1.3}
-dl{display:grid;grid-template-columns:auto 1fr;gap:0 8px;margin:4px 0 0;font-size:13px;font-variant-numeric:tabular-nums}dt{color:var(--muted)}dd{margin:0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:0 8px;margin:4px 0 0;font-size:13px;font-variant-numeric:tabular-nums}dt{color:var(--muted)}dd{margin:0;white-space:nowrap}
 span.up{color:var(--good-ink)}span.down{color:var(--crit-ink)}span.flat,span.na{color:var(--muted)}
 .sub{font-size:13px;color:var(--muted);margin-top:4px}.sub b{color:var(--text)}
 .hint{margin:8px 0;color:var(--muted);font-size:13px}h3{font-size:16px;margin:22px 0 10px}h4{font-size:14px;margin:16px 0 4px}
@@ -416,7 +416,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:13px}details p{margi
 footer{margin-top:14px;color:var(--muted);font-size:13px}
 #tip{position:fixed;display:none;pointer-events:none;z-index:9;padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;box-shadow:0 4px 14px #0002}
 @media (max-width:760px){main{padding:16px 12px 32px}.panel{padding:16px}.tiles{grid-template-columns:1fr 1fr;gap:8px}.tile{padding:10px}.charts,.cards,.takeaways,.takeaways.three{grid-template-columns:1fr}}
-@media (max-width:480px){header{flex-direction:column}}
+@media (max-width:480px){header{flex-direction:column}.tile{padding:10px 8px}.tile dl{gap:0 6px;font-size:12px}}
 """
 
 JS = """
