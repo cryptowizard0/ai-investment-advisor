@@ -94,7 +94,7 @@ if args[:2] == ["plugin", "install"]:
     scope = "user"
     if "--scope" in args:
         scope = args[args.index("--scope") + 1]
-    ver = state.get("available_version", "0.5.10")
+    ver = state.get("available_version", "0.5.11")
     plgs = [p for p in state.get("plugins", []) if not (p["id"] == pid and p["scope"] == scope)]
     plgs.append({{"id": pid, "version": ver, "scope": scope, "enabled": True}})
     state["plugins"] = plgs
@@ -107,7 +107,7 @@ if args[:2] == ["plugin", "update"]:
     scope = "local"
     if "--scope" in args:
         scope = args[args.index("--scope") + 1]
-    new_ver = state.get("next_version", state.get("available_version", "0.5.10"))
+    new_ver = state.get("next_version", state.get("available_version", "0.5.11"))
     matched = False
     for p in state.get("plugins", []):
         if p["id"] == pid and p["scope"] == scope:
@@ -221,7 +221,7 @@ if args[:2] == ["plugin", "add"]:
     log_mutation()
     pid = args[2]
     name, mkt = pid.split("@", 1)
-    ver = state.get("next_version") if state.get("upgraded") and state.get("next_version") else state.get("available_version", "0.5.10")
+    ver = state.get("next_version") if state.get("upgraded") and state.get("next_version") else state.get("available_version", "0.5.11")
     plgs = [p for p in state.get("plugins", []) if p["pluginId"] != pid]
     plgs.append({{"pluginId": pid, "name": name, "marketplaceName": mkt, "version": ver}})
     state["plugins"] = plgs
@@ -424,7 +424,7 @@ class InstallScriptTests(unittest.TestCase):
                     {
                         "marketplaces": [],
                         "plugins": [],
-                        "available_version": "0.5.10",
+                        "available_version": "0.5.11",
                         "next_version": "0.6.0",
                     }
                 ),
@@ -443,18 +443,18 @@ class InstallScriptTests(unittest.TestCase):
             self.assertIn("claude plugin marketplace add cryptowizard0/ai-investment-advisor", log_file.read_text())
             self.assertIn("claude plugin install invest-flow@investflow --scope local", log_file.read_text())
 
-            # 2. Check (online: detects update 0.5.10 -> 0.6.0)
+            # 2. Check (online: detects update 0.5.11 -> 0.6.0)
             chk = self._run_install(["--check", "--target", "claude"], env)
             self.assertEqual(chk.returncode, 0, chk.stderr)
-            self.assertIn("installed=v0.5.10", chk.stdout)
+            self.assertIn("installed=v0.5.11", chk.stdout)
             self.assertIn("remote=v0.6.0", chk.stdout)
             self.assertIn("update available", chk.stdout)
 
-            # 3. Update (0.5.10 -> 0.6.0)
+            # 3. Update (0.5.11 -> 0.6.0)
             upd = self._run_install(["--update", "--target", "claude", "--yes"], env)
             self.assertEqual(upd.returncode, 0, upd.stderr)
             self.assertIn("TARGET claude: UPDATED", upd.stdout)
-            self.assertIn("v0.5.10 -> v0.6.0", upd.stdout)
+            self.assertIn("v0.5.11 -> v0.6.0", upd.stdout)
             self.assertIn("OVERALL: UPDATED", upd.stdout)
 
             # 4. Check (offline degradation when curl fails)
@@ -496,12 +496,12 @@ class InstallScriptTests(unittest.TestCase):
                         "plugins": [
                             {
                                 "id": "invest-flow@investflow-local",
-                                "version": "0.5.10",
+                                "version": "0.5.11",
                                 "scope": "user",
                                 "enabled": True,
                             }
                         ],
-                        "available_version": "0.5.10",
+                        "available_version": "0.5.11",
                     }
                 ),
                 encoding="utf-8",
@@ -552,7 +552,7 @@ class InstallScriptTests(unittest.TestCase):
                         "plugins": [
                             {
                                 "id": "invest-flow@investflow",
-                                "version": "0.5.10",
+                                "version": "0.5.11",
                                 "scope": "user",
                                 "enabled": True,
                             }
@@ -568,7 +568,7 @@ class InstallScriptTests(unittest.TestCase):
             res = self._run_install(["update", "--target", "claude", "--migrate"], env)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("TARGET claude: UPDATED", res.stdout)
-            self.assertIn("v0.5.10 -> v0.6.0", res.stdout)
+            self.assertIn("v0.5.11 -> v0.6.0", res.stdout)
             self.assertEqual(
                 log_file.read_text().splitlines(),
                 [
@@ -596,10 +596,10 @@ class InstallScriptTests(unittest.TestCase):
                             }
                         ],
                         "plugins": [
-                            {"id": "invest-flow@investflow", "version": "0.5.10", "scope": "user", "enabled": True},
-                            {"id": "invest-flow@investflow", "version": "0.5.10", "scope": "project", "enabled": True},
+                            {"id": "invest-flow@investflow", "version": "0.5.11", "scope": "user", "enabled": True},
+                            {"id": "invest-flow@investflow", "version": "0.5.11", "scope": "project", "enabled": True},
                         ],
-                        "available_version": "0.5.10",
+                        "available_version": "0.5.11",
                         "next_version": "0.6.0",
                     }
                 ),
@@ -672,7 +672,7 @@ class InstallScriptTests(unittest.TestCase):
                     {
                         "marketplaces": [],
                         "plugins": [],
-                        "available_version": "0.5.10",
+                        "available_version": "0.5.11",
                         "next_version": "0.6.0",
                     }
                 ),
@@ -687,7 +687,7 @@ class InstallScriptTests(unittest.TestCase):
             upd = self._run_install(["update", "--target", "codex"], env)
             self.assertEqual(upd.returncode, 0, upd.stderr)
             self.assertIn("TARGET codex: UPDATED", upd.stdout)
-            self.assertIn("v0.5.10 -> v0.6.0", upd.stdout)
+            self.assertIn("v0.5.11 -> v0.6.0", upd.stdout)
             self.assertIn("codex plugin marketplace upgrade investflow", log_file.read_text())
 
             uninst = self._run_install(["uninstall", "--target", "codex"], env)
@@ -720,10 +720,10 @@ class InstallScriptTests(unittest.TestCase):
                                 "pluginId": "invest-flow@investflow-local",
                                 "name": "invest-flow",
                                 "marketplaceName": "investflow-local",
-                                "version": "0.5.10",
+                                "version": "0.5.11",
                             }
                         ],
-                        "available_version": "0.5.10",
+                        "available_version": "0.5.11",
                     }
                 ),
                 encoding="utf-8",
@@ -834,7 +834,7 @@ class InstallScriptTests(unittest.TestCase):
                         "version": 2,
                         "plugins": {
                             "invest-flow@investflow": [
-                                {"scope": "local", "version": "0.5.10"}
+                                {"scope": "local", "version": "0.5.11"}
                             ]
                         },
                     }
@@ -851,8 +851,8 @@ class InstallScriptTests(unittest.TestCase):
             env = self._build_env(bin_dir, home_dir, include_system_path=False)
             res = self._run_install(["check", "--target", "claude"], env)
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("MODE: in-repo (local v0.5.10)", res.stdout)
-            self.assertIn("installed=v0.5.10", res.stdout)
+            self.assertIn("MODE: in-repo (local v0.5.11)", res.stdout)
+            self.assertIn("installed=v0.5.11", res.stdout)
             self.assertIn("OVERALL: OK", res.stdout)
 
 
