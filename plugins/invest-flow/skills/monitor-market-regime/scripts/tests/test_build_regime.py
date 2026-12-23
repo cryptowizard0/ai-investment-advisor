@@ -130,6 +130,17 @@ class RegistryScopeTests(unittest.TestCase):
         self.assertEqual(br.resolve_index("000688.SH")["code"], "000688")
         self.assertEqual(br.resolve_index("纳指")["code"], "NDX")
         self.assertEqual(br.resolve_index("^SOX")["code"], "SOX")
+        self.assertEqual(br.resolve_index("399006")["code"], "399006")
+        self.assertEqual(br.resolve_index("创业板指")["code"], "399006")
+        self.assertEqual(br.resolve_index("HSTECH")["code"], "HSTECH")
+        self.assertEqual(br.resolve_index("恒生科技")["code"], "HSTECH")
+
+    def test_market_field_overrides_caret_symbol_heuristic(self) -> None:
+        self.assertFalse(br.is_us_market_index({"code": "HSTECH", "market": "HK", "yahoo_symbol": "^HSTECH"}))
+        self.assertFalse(br.is_us_market_index(br.resolve_index("HSTECH")))
+        self.assertFalse(br.is_us_market_index(br.resolve_index("399006")))
+        self.assertTrue(br.is_us_market_index(br.resolve_index("NDX")))
+        self.assertTrue(br.is_us_market_index(br.resolve_index("SPX")))
 
     def test_sector_and_industry_add_scope_and_small_sample_warnings(self) -> None:
         sox = br.resolve_index("SOX")

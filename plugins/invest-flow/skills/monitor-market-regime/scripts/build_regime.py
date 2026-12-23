@@ -187,6 +187,9 @@ def load_registry(path: Path = DEFAULT_REGISTRY_PATH) -> dict[str, Any]:
 
 
 def is_us_market_index(entry: dict[str, Any]) -> bool:
+    market = str(entry.get("market") or "").strip().upper()
+    if market:
+        return market == "US"
     code = str(entry.get("code") or "").upper()
     yahoo = str(entry.get("yahoo_symbol") or "")
     return code in US_INDEX_CODES or yahoo.startswith("^")

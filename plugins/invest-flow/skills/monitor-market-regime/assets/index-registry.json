@@ -47,6 +47,32 @@
       "nhnl_preset": null,
       "valuation_code": "000688",
       "yahoo_symbol": "000688.SS"
+    },
+    {
+      "code": "399006",
+      "aliases": ["CHINEXT", "399006.SZ", "创业板指", "创业板指数", "创业板"],
+      "name": "创业板指",
+      "type": "板块",
+      "market": "CN",
+      "nominal_constituents": 100,
+      "scope_note": "只代表创业板核心成长板块，不代表A股全市场",
+      "cyclical_earnings": false,
+      "nhnl_preset": null,
+      "valuation_code": "399006",
+      "yahoo_symbol": "399006.SZ"
+    },
+    {
+      "code": "HSTECH",
+      "aliases": ["^HSTECH", "HSTECH.HI", "HSTECH.HK", "恒生科技", "恒生科技指数", "恒科"],
+      "name": "恒生科技指数",
+      "type": "板块",
+      "market": "HK",
+      "nominal_constituents": 30,
+      "scope_note": "只代表港股核心科技板块，不代表港股全市场",
+      "cyclical_earnings": false,
+      "nhnl_preset": null,
+      "valuation_code": "HSTECH",
+      "yahoo_symbol": "HSTECH.HK"
     }
   ],
   "etf_redirects": {
@@ -74,7 +100,16 @@
     "588050": "000688",
     "588080": "000688",
     "588090": "000688",
-    "KSTR": "000688"
+    "KSTR": "000688",
+    "159915": "399006",
+    "159915.SZ": "399006",
+    "159952": "399006",
+    "159949": "399006",
+    "3032.HK": "HSTECH",
+    "3033.HK": "HSTECH",
+    "3067.HK": "HSTECH",
+    "513130": "HSTECH",
+    "513180": "HSTECH"
   },
   "known_stocks": [
     "BRK.B",
