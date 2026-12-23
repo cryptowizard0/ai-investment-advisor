@@ -375,7 +375,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 
 同一个系列目录下用 skill 前缀区分文件名，例如：`chain-alpha-industry-analysis-...`、`research-fundamentals-...`、`monitor-us-market-...` 等；若同名文件重复，仍使用 `(1)`、`(2)` 后缀分流。
 
-报告生成类技能默认不覆盖已有文件，在同名文件已存在时追加 `(1)`、`(2)` 等后缀；四个大盘监控技能（`monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-index-valuation`、`monitor-market-regime`）统一采用 `{CODE}-{YYYY-MM-DD}` 命名。其中 `monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-market-regime` 还会在 `output/monitor/` 下同步输出配套的离线图表 HTML 速览页，并链接回对应 Markdown 报告。
+报告生成类技能默认不覆盖已有文件，在同名文件已存在时追加 `(1)`、`(2)` 等后缀；四个大盘监控技能（`monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-index-valuation`、`monitor-market-regime`）统一采用 `{CODE}-{YYYY-MM-DD}` 命名。其中 `monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-market-regime` 还会在 `output/monitor/` 下同步输出配套的离线图表 HTML 速览页，并链接回对应 Markdown 报告；`monitor-market-regime` 的每个页面还会写出同名快照 `.json`，供下游发布使用。
 
 旧版静态 HTML 索引阅读器仍可作为兜底方式，通过自带的 UTF-8 服务器预览：
 

@@ -2,7 +2,8 @@
 """Render a self-contained, offline HTML dashboard for monitor-market-regime.
 
 Reads local cache files and finished Markdown reports only (never fetches from
-the network) and emits one self-contained HTML page per index report:
+the network) and emits one self-contained HTML page per index report, plus a
+snapshot JSON with the same stem holding the exact readings behind that page:
   - Header with scope badges (sector/industry scope note, small-sample note)
     and links back to the regime Markdown report + existing sub-reports
   - Top 3-dimension reading cards (cycle primary / NH-NL breadth / 10y valuation
@@ -88,6 +89,17 @@ def fmt_pct(value: float, digits: int = 1) -> str:
     return f"{value:+.{digits}f}%".replace("-", "−")
 
 
+def unique_pair(html_path: Path) -> tuple[Path, Path]:
+    """Non-overwriting (HTML, snapshot JSON) paths that always share one stem."""
+    n = 0
+    while True:
+        stem = f"{html_path.stem}({n})" if n else html_path.stem
+        page, snapshot = html_path.with_name(f"{stem}{html_path.suffix}"), html_path.with_name(f"{stem}.json")
+        if not page.exists() and not snapshot.exists():
+            return page, snapshot
+        n += 1
+
+
 def rel_href(target: Path, out: Path) -> str:
     return quote(os.path.relpath(target.resolve(), out.resolve().parent).replace(os.sep, "/"))
 
@@ -133,6 +145,7 @@ def parse_regime_report(path: Path) -> dict[str, Any]:
         "inputs": br.read_report_inputs(text),
         "conclusion": conclusion,
         "takeaways": takeaways,
+        "text": text,
     }
 
 
@@ -1447,6 +1460,11 @@ def _sanitize_reader_text(text: str) -> str:
     return cleaned.strip()
 
 
+def _plain_cache_paths(text: str) -> str:
+    """Repo-internal cache paths mean nothing to page readers; name the data instead."""
+    return re.sub(r"\s*`output/cache/market-data/index-valuation/`", "估值数据", text)
+
+
 def _render_takeaways(takeaways: list[tuple[str, str]]) -> str:
     items: list[str] = []
     for i, (head, detail) in enumerate(takeaways, 1):
@@ -1595,7 +1613,7 @@ def _render_price_ladder(snap: dict[str, Any]) -> str:
             f'（此后再创本轮新高也确认升级为新牛市）</p>'
         )
 
-    review_items = "".join(f"<li>{inline_md(item)}</li>" for item in br.next_review_items(snap))
+    review_items = "".join(f"<li>{inline_md(item)}</li>" for item in map(_plain_cache_paths, br.next_review_items(snap)))
 
     return f"""
 <h3>关键价位梯子</h3>
@@ -2026,7 +2044,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cycle-bear-report", type=Path)
     parser.add_argument("--valuation-report", type=Path)
     parser.add_argument("--conclusion", help="optional AI-synthesized conclusion text overriding the report section")
-    parser.add_argument("--output", type=Path, help="HTML output path (existing files get a (1) suffix)")
+    parser.add_argument("--output", type=Path, help="HTML output path; the snapshot JSON is written next to it (existing files get a (1) suffix)")
     return parser
 
 
@@ -2078,8 +2096,10 @@ def run(argv: list[str] | None = None) -> Path:
     # Only quote the Markdown takeaways & AI conclusion when they describe the same data cutoff as the snapshot.
     takeaways: list[tuple[str, str]] | None = None
     conclusion: list[str] | None = None
+    authored = False
     if args.conclusion:
         conclusion = [ln for ln in args.conclusion.splitlines() if ln.strip()]
+        authored = br.is_authored_conclusion(conclusion, snap)
     if parsed_report:
         report_date = parsed_report.get("data_date")
         same_cutoff = report_date in (None, snap["cycle"]["data_date"])
@@ -2094,13 +2114,14 @@ def run(argv: list[str] | None = None) -> Path:
                 )
         if conclusion is None and parsed_report.get("conclusion") and same_cutoff:
             conclusion = parsed_report["conclusion"]
+            authored = br.is_authored_conclusion(conclusion, snap, parsed_report["text"])
 
     default_out = (
         args.report.with_suffix(".html")
         if args.report is not None
         else monitor_dir / f"monitor-market-regime-{snap['index']['code']}-{snap['analysis_date']}.html"
     )
-    out_path = br.unique_path(args.output or default_out)
+    out_path, snapshot_path = unique_pair(args.output or default_out)
 
     chart_series = load_chart_series(
         snap,
@@ -2130,6 +2151,8 @@ def run(argv: list[str] | None = None) -> Path:
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html_text, encoding="utf-8")
+    payload = br.snapshot_payload(snap, conclusion, authored=authored)
+    snapshot_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return out_path
 
 
@@ -2140,6 +2163,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(str(out_path))
+    print(str(out_path.with_suffix(".json")))
     return 0
 
 
