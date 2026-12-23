@@ -1,0 +1,19 @@
+{
+  "name": "investflow",
+  "metadata": {
+    "description": "InvestFlow marketplace for AI-driven investment research with the canonical Chain Alpha workflow.",
+    "version": "0.5.9"
+  },
+  "owner": {
+    "name": "Potter",
+    "email": "45678072+cryptowizard0@users.noreply.github.com"
+  },
+  "plugins": [
+    {
+      "name": "invest-flow",
+      "source": "plugins/invest-flow",
+      "description": "Investment research with Firecrawl-first web research, reflexivity analysis, and market data workflows: comprehensive stock research, canonical Chain Alpha industry-chain selection and entry planning, earnings review, daily US market scans, and report indexing.",
+      "version": "0.5.9"
+    }
+  ]
+}

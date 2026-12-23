@@ -2,7 +2,7 @@
 
 [英文版本](README.md)
 
-InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investment-advisor`）分发的投资研究插件，原生兼容 Claude Code 和 Codex（支持客户端自动更新），并通过 `skills.sh` 覆盖其他通用 Agent。它把市场扫描、产业链研究、个股分析、财报解读、反身性分析和市场数据路由封装成可复用的技能。
+InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investment-advisor`）分发的投资研究插件，原生兼容 Claude Code、Codex、Cursor、GitHub Copilot（VS Code / CLI），为 Antigravity（Orca）与 OpenCode 提供仓库内零配置自动发现，并通过 Gemini CLI 原生安装与 `skills.sh` 覆盖 70+ 主流 Agent。它把市场扫描、产业链研究、个股分析、财报解读、反身性分析和市场数据路由封装成可复用的技能。
 
 它的旗舰工作流是 **chain-alpha 产业链选股**——从一个大主题出发，经"产业链 → 可投公司"漏斗筛选，并持续跟踪营收兑现。详见下方「首推工作流：chain-alpha 产业链选股」。
 
@@ -16,11 +16,24 @@ InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investm
 
 完整清单（含基础设施层）见 [技能分类](#技能分类)。
 
-标准插件包位于 `plugins/invest-flow/`。所有打包技能位于 `plugins/invest-flow/skills/`，两个平台共享同一份技能。
+标准插件包位于 `plugins/invest-flow/`。全部 22 个打包技能统一维护在 `plugins/invest-flow/skills/`，所有平台共享同一份技能源码。
 
 ## 快速上手
 
-> **互斥提示（二选一）**：在同一个 Agent 中，**原生插件市场订阅**与 **`skills.sh` 安装**请只选一种，不要同时安装，否则每个技能会出现两份重复入口。
+> **互斥提示（二选一）**：在同一个 Agent 中，**原生插件市场 / 仓库自动发现**与 **`skills.sh` 安装**请只选一种，不要同时安装，否则每个技能会出现两份重复入口。
+
+### 多 Agent 兼容矩阵
+
+| Agent | 推荐接入方式 | 仓库内配置 / 机制 |
+|---|---|---|
+| **Claude Code** | 原生插件市场（`claude plugin`） | `.claude-plugin/marketplace.json` + `.claude-plugin/plugin.json` |
+| **Codex** | 原生插件市场（`codex plugin`） | `.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json` |
+| **Cursor** | 原生插件市场 或 `skills.sh` | `.cursor-plugin/marketplace.json` + `.cursor-plugin/plugin.json` |
+| **GitHub Copilot（VS Code / CLI）** | 原生插件市场 或 `skills.sh` | `.github/plugin/marketplace.json` + `plugins/invest-flow/plugin.json`（Agent Plugins 1.0） |
+| **Antigravity（Orca）** | Clone 仓库打开即自动发现，或 `skills.sh` | `.agents/skills.json`（自动发现全部 22 个技能） |
+| **OpenCode** | Clone 仓库打开即自动发现，或 `skills.sh` | `opencode.json`（`skills.paths`，自动发现全部 22 个技能） |
+| **Gemini CLI** | 原生 `gemini skills install --path` 或 `skills.sh` | 按子路径安装 `plugins/invest-flow/skills` |
+| **Windsurf / Cline / Roo Code / Goose / Amp / Zed / Devin / Pi 等** | `skills.sh`（`npx -y skills@latest`） | 自动发现 `plugins/invest-flow/skills/` 全部 22 个技能 |
 
 ### 方式一：直接运行原生命令（推荐，托管插件市场）
 
@@ -66,7 +79,70 @@ codex plugin marketplace upgrade investflow && codex plugin add invest-flow@inve
 </details>
 
 <details>
-<summary><strong>其他所有通用 Agent（via <code>skills.sh</code>：Cursor、Windsurf、OpenCode、Copilot、Gemini CLI、Amp、Devin、Pi 等）</strong></summary>
+<summary><strong>Cursor</strong></summary>
+
+本仓库已提供原生 Cursor 插件与市场清单（`.cursor-plugin/marketplace.json` 与 `plugins/invest-flow/.cursor-plugin/plugin.json`），可直接添加 `cryptowizard0/ai-investment-advisor` 为 Cursor 插件市场源，或通过 `skills.sh` 一键安装：
+
+```bash
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
+```
+
+</details>
+
+<details>
+<summary><strong>GitHub Copilot（VS Code 与 Copilot CLI）</strong></summary>
+
+本仓库已提供 `.github/plugin/marketplace.json` 与 Agent Plugins 1.0 标准清单（`plugins/invest-flow/plugin.json`）：
+
+- **VS Code**：命令面板运行 `Chat: Manage Plugin Marketplaces` → **Add Marketplace...** → 输入 `cryptowizard0/ai-investment-advisor`，在 Customize / Browse 面板中安装 `invest-flow`。
+- **Copilot CLI**：
+  ```bash
+  copilot plugin marketplace add cryptowizard0/ai-investment-advisor
+  copilot plugin install invest-flow@investflow
+  ```
+- **或通过 `skills.sh`**：
+  ```bash
+  npx -y skills@latest add cryptowizard0/ai-investment-advisor -a github-copilot
+  ```
+
+</details>
+
+<details>
+<summary><strong>Antigravity（Orca）与 OpenCode（Clone 仓库零配置自动发现）</strong></summary>
+
+直接 `git clone` 并在客户端中打开本仓库，即可自动发现 `plugins/invest-flow/skills/` 下的全部 22 个技能，后续 `git pull` 即自动更新：
+
+- **Antigravity（Orca）**：通过 `.agents/skills.json` 自动声明技能目录。
+- **OpenCode**：通过根目录 `opencode.json`（`skills.paths`）自动声明技能目录（若 OpenCode 已打开需重启生效，可用 `opencode --pure debug skill` 验证）。
+
+如需在仓库目录之外使用纯 Prompt 类技能，可通过 `skills.sh` 全局安装：
+
+```bash
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a opencode
+# 或：npx -y skills@latest add cryptowizard0/ai-investment-advisor -a antigravity
+```
+
+</details>
+
+<details>
+<summary><strong>Gemini CLI</strong></summary>
+
+支持按子路径直接安装 `plugins/invest-flow/skills`：
+
+```bash
+gemini skills install https://github.com/cryptowizard0/ai-investment-advisor.git --path plugins/invest-flow/skills
+```
+
+或通过 `skills.sh` 安装：
+
+```bash
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a gemini-cli
+```
+
+</details>
+
+<details>
+<summary><strong>其他通用 Agent（via <code>skills.sh</code>：Windsurf、Cline、Roo Code、Goose、Amp、Zed、Devin、Pi 等）</strong></summary>
 
 `npx skills@latest` 会自动发现 `plugins/invest-flow/skills/` 下的全部 22 个技能，无需额外路径参数：
 
@@ -75,7 +151,7 @@ codex plugin marketplace upgrade investflow && codex plugin add invest-flow@inve
 npx -y skills@latest add cryptowizard0/ai-investment-advisor
 
 # 或指定具体 Agent
-npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
+npx -y skills@latest add cryptowizard0/ai-investment-advisor -a windsurf
 
 # 更新已安装技能（若上游新增了 skill，需再执行一次 add）
 npx -y skills@latest update
@@ -347,8 +423,12 @@ http://127.0.0.1:8000/output/index.html
 
 ## 维护说明
 
-- InvestFlow 通过 GitHub 远程插件市场（`cryptowizard0/ai-investment-advisor`，市场名 `investflow`）分发，同时支持 `skills.sh` 自动发现。
-- 投资技能只维护在 `plugins/invest-flow/skills/`，所有平台共享同一份。
-- Codex 插件发现元数据位于 `.agents/plugins/marketplace.json`，Claude Code 位于 `.claude-plugin/marketplace.json`。
-- 发布插件变更时，需同步更新两份 manifest 和两份 marketplace，并同步递增四处 `version` 以触发客户端自动更新。
+- InvestFlow 通过 GitHub 远程插件市场（`cryptowizard0/ai-investment-advisor`，市场名 `investflow`）分发，同时内置 Antigravity（`.agents/skills.json`）与 OpenCode（`opencode.json`）仓库级自动发现，并支持 `skills.sh` 自动发现。
+- 投资技能只维护在 `plugins/invest-flow/skills/`，所有平台共享同一份（不要在 `.agents/skills/` 等目录放副本或软链接）。
+- 各平台插件清单与市场包装文件：
+  - Claude Code：`.claude-plugin/marketplace.json` + `plugins/invest-flow/.claude-plugin/plugin.json`
+  - Codex：`.agents/plugins/marketplace.json` + `plugins/invest-flow/.codex-plugin/plugin.json`
+  - Cursor：`.cursor-plugin/marketplace.json` + `plugins/invest-flow/.cursor-plugin/plugin.json`
+  - GitHub Copilot / Agent Plugins 1.0：`.github/plugin/marketplace.json` + `plugins/invest-flow/plugin.json`
+- 发布插件变更时，需同步递增上述全部 manifest 与 marketplace 中的 `version` 字段（由 `plugins/invest-flow/tests/test_package_contracts.py` 与 `./install.sh` 强制校验）。
 - README 中的技能名称应与 `plugins/invest-flow/skills/` 下的目录保持一致。

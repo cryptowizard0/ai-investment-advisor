@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This repository is an AI-driven investment analysis system packaged as a plugin distributed via GitHub remote Marketplace (`cryptowizard0/ai-investment-advisor`, marketplace name `investflow`), compatible with Claude Code, Codex, and other agents via `skills.sh`. The canonical runtime surface is `plugins/invest-flow/`, which contains the plugin manifests, assets, and all investment skills. The skills directory is shared by all platforms; only the manifest/marketplace wrappers differ.
+This repository is an AI-driven investment analysis system packaged as a plugin distributed via GitHub remote Marketplace (`cryptowizard0/ai-investment-advisor`, marketplace name `investflow`), compatible with Claude Code, Codex, Cursor, GitHub Copilot (VS Code / CLI), Antigravity (Orca), OpenCode, Gemini CLI, and other agents via `skills.sh`. The canonical runtime surface is `plugins/invest-flow/`, which contains the plugin manifests, assets, and all investment skills. The skills directory is shared by all platforms; only the manifest/marketplace/discovery wrappers differ.
 
 **Project Language**: Documentation and investment reports are primarily in Chinese (中文). Code comments are in English. Financial terms remain in English (RSI, MACD, P/E, OBV, etc.).
 
@@ -10,7 +10,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 
 - **Python**: 3.12.10 (virtual environment at `.venv/`)
 - **Web reader**: FastAPI + uvicorn backend, React + Vite + TypeScript frontend
-- **Agent runtimes**: Codex and Claude Code
+- **Agent runtimes**: Claude Code, Codex, Cursor, GitHub Copilot, Antigravity (Orca), OpenCode, and `skills.sh`-compatible agents
 - **Key Python Libraries**:
   - `yfinance`
   - `pandas`
@@ -26,15 +26,24 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 ├── README.md
 ├── README.zh-CN.md
 ├── install.sh           # lightweight Bash 3.2+ plugin installer/updater (Claude/Codex/skills.sh)
+├── opencode.json        # OpenCode workspace skill path config (points to plugins/invest-flow/skills)
 ├── .agents/
+│   ├── skills.json                 # Antigravity / Orca workspace skill path config
 │   └── plugins/
 │       └── marketplace.json        # Codex marketplace (investflow)
 ├── .claude-plugin/
 │   └── marketplace.json            # Claude Code marketplace (investflow)
+├── .cursor-plugin/
+│   └── marketplace.json            # Cursor marketplace (investflow)
+├── .github/
+│   └── plugin/
+│       └── marketplace.json        # GitHub Copilot / VS Code marketplace (investflow)
 ├── plugins/
 │   └── invest-flow/
+│       ├── plugin.json                  # Agent Plugins 1.0 / GitHub Copilot manifest
 │       ├── .codex-plugin/plugin.json    # Codex manifest
 │       ├── .claude-plugin/plugin.json   # Claude Code manifest
+│       ├── .cursor-plugin/plugin.json   # Cursor manifest
 │       ├── assets/
 │       └── skills/
 │           ├── monitor-ai-infrastructure/
@@ -75,18 +84,28 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 
 ## Source Of Truth
 
-- Investment skills live only in `plugins/invest-flow/skills/`. Both Codex and Claude Code load the same skill files.
+- Investment skills live only in `plugins/invest-flow/skills/`. All supported agents load the same skill files.
 - Codex plugin discovery metadata lives in `.agents/plugins/marketplace.json`.
 - Claude Code plugin discovery metadata lives in `.claude-plugin/marketplace.json`.
-- Do not reintroduce duplicate investment skills under `.agents/skills/`, `.claude/skills/`, or legacy agent-definition folders.
+- Cursor plugin discovery metadata lives in `.cursor-plugin/marketplace.json` and `plugins/invest-flow/.cursor-plugin/plugin.json`.
+- GitHub Copilot / Agent Plugins 1.0 discovery metadata lives in `.github/plugin/marketplace.json` and `plugins/invest-flow/plugin.json`.
+- Antigravity (Orca) workspace discovery points to `plugins/invest-flow/skills` via `.agents/skills.json`.
+- OpenCode workspace discovery points to `./plugins/invest-flow/skills` via `opencode.json`.
+- Do not reintroduce duplicate investment skills or symlinks under `.agents/skills/`, `.claude/skills/`, or legacy agent-definition folders.
 
 ## Key Files
 
 - `install.sh` - lightweight Bash 3.2+ plugin installer/updater (`install|update|check|uninstall` for Claude Code, Codex, and `skills.sh`; supports `--migrate`, `--dry-run`, `--yes`, and in-repo/standalone dual mode without touching `.venv` or `.env`)
+- `plugins/invest-flow/plugin.json` - Agent Plugins 1.0 / GitHub Copilot plugin manifest
 - `plugins/invest-flow/.codex-plugin/plugin.json` - Codex plugin manifest
 - `plugins/invest-flow/.claude-plugin/plugin.json` - Claude Code plugin manifest
+- `plugins/invest-flow/.cursor-plugin/plugin.json` - Cursor plugin manifest
 - `.agents/plugins/marketplace.json` - Codex marketplace entry (`investflow`)
 - `.claude-plugin/marketplace.json` - Claude Code marketplace entry (`investflow`)
+- `.cursor-plugin/marketplace.json` - Cursor marketplace entry (`investflow`)
+- `.github/plugin/marketplace.json` - GitHub Copilot / VS Code marketplace entry (`investflow`)
+- `.agents/skills.json` - Antigravity / Orca workspace skill path config
+- `opencode.json` - OpenCode workspace skill path config
 - `CLAUDE.md` - Claude Code memory entry that imports this file via `@AGENTS.md`
 - `plugins/invest-flow/skills/research-stock/scripts/orchestrator.py` - multi-agent orchestration entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.py` - market data router entrypoint
