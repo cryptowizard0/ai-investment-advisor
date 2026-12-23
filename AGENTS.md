@@ -62,6 +62,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 │           ├── monitor-market-regime/
 │           ├── monitor-nhnl-bottom/
 │           ├── monitor-gold/
+│           ├── monitor-gpu-rental/
 │           ├── research-reflexivity/
 │           ├── research-reportify/
 │           ├── monitor-us-market/
@@ -120,6 +121,8 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py` - read-only index market-regime synthesis across `monitor-index-cycle`, `monitor-nhnl-bottom`, and the shared 10-year index valuation cache (registry scope gate, 27-cell conflict matrix, price ladder, Markdown/JSON output)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_html.py` - self-contained, offline HTML dashboard for `monitor-market-regime` (status banner, scope badges, 3D reading cards, bull/bear shaded price chart with active decision lines, NH-NL breadth sub-chart, 10y valuation sub-chart, 27-cell conflict matrix highlighting the active cell, price ladder, takeaways, and links back to Markdown + sub-reports; `--report` replays the report's own data cutoffs from its `regime-inputs` marker; also writes a same-stem snapshot JSON with `conclusion.authored`)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/replay_regime.py` - weekly point-in-time historical replay script reproducing regime rule stats and independent event counts
+- `plugins/invest-flow/skills/monitor-gpu-rental/scripts/gpu_rental.py` - GPU rental index fetch/cache (`fetch`, `add`, `show`) for Silicon Data and Ornn, plus every trend, ratio, and market-state rule
+- `plugins/invest-flow/skills/monitor-gpu-rental/scripts/render_gpu_rental.py` - validates the agent-written notes JSON (40-character limit, sources, dates) and writes the Markdown report, plain-language HTML page, and snapshot JSON as one matched set
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
 - `plugins/invest-flow/skills/output-report-index/scripts/serve_reports.py` - UTF-8 local report static server
@@ -157,6 +160,7 @@ python -m unittest \
   plugins/invest-flow/skills/monitor-market-regime/scripts/tests/test_build_regime.py \
   plugins/invest-flow/skills/monitor-market-regime/scripts/tests/test_render_regime_html.py \
   plugins/invest-flow/skills/monitor-market-regime/scripts/tests/test_replay_regime.py \
+  plugins/invest-flow/skills/monitor-gpu-rental/scripts/tests/test_gpu_rental.py \
   plugins/invest-flow/skills/chain-alpha-position-plan/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_generate_index.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_serve_reports.py
@@ -198,6 +202,10 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
 
 # Run the weekly point-in-time historical replay for SOX and NDX
 python plugins/invest-flow/skills/monitor-market-regime/scripts/replay_regime.py --code SOX --code NDX --start 2012-01-01 --as-of 2026-12-18
+
+# Refresh the GPU rental indices, then build the weekly report from agent-written notes
+python plugins/invest-flow/skills/monitor-gpu-rental/scripts/gpu_rental.py fetch
+python plugins/invest-flow/skills/monitor-gpu-rental/scripts/render_gpu_rental.py --notes output/cache/market-data/gpu-rental/notes-2026-12-23.json
 
 # Generate a Chain Alpha entry-plan report
 python plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py NVDA --company "NVIDIA" --company-type 成长 --pe-file pe_5y.csv --current-price 181.40 --max-loss-streak 0 --ref-pe 35.4 --grade 通过 --drawdown-budget 2
@@ -249,6 +257,7 @@ Active packaged skills:
 - `monitor-index-cycle` - primary price-level bull/bear cycle tracker from EOD closes using close-to-close 20% reversal thresholds plus a failed-rally voiding rule (a 20% rebound that undercuts its starting trough within 180 days without beating the prior bear's starting peak is folded back into that bear; bears are never voided; validated 26/26 against a Wind SOX.GI reference table), rally-pending-bull (`反弹（牛市待确认）`) status with void line / bull-confirm line / observe date and rough outcome odds (never prematurely labeled as a bull market before confirmation), P/E-vs-implied-earnings decomposition (估值杀/盈利杀) with a valuation-reset cell used only as a probability adjustment, turning-point P/E, evidence-backed causes, explicit data cutoffs, and current-cycle handling; each dated run outputs bull/bear Markdown plus one combined chart-backed HTML page linking back to both Markdown reports
 - `monitor-nhnl-bottom` - Elder-style NH-NL breadth state machine (Sell & Sell Short ch.10; auxiliary breadth read alongside `monitor-index-cycle`) over an index/sector universe: 252-day new-high/new-low counts, universe-size-rescaled capitulation (-0.571) / floor (-0.857) / breadth bull-confirmation (+0.357) ratio thresholds, S1-S4 major-bottom checklist (capitulation spike -> zero recross -> valid bullish divergence -> low-volume retest), breadth-qualified P0-P6+PX state classification with two-sided trigger playbooks, plus index-level Impulse/value-zone/false-breakout reads; ships SOX (30-member) and NDX (101-security) presets plus offline price-file mode; every run also renders a concise chart-backed HTML dashboard (state badge, KPI tiles, price + breadth-ratio charts with thresholds, trigger cards) that links back to the full Markdown report
 - `monitor-market-regime` - read-only index market-regime synthesis (indices only; rejects ETFs, stocks, unregistered codes, and <20-constituent baskets via `assets/index-registry.json`) layering over `monitor-index-cycle` (primary bull/bear state), `monitor-nhnl-bottom` (auxiliary turning-point prompts parsed via `render_nhnl_html.parse_report`), and the shared 10-year index valuation cache (display only); defines the 27-cell conflict matrix with two-week confirmation, P1 immediate exception, P5 freshness filter, pending P1 reappearance check, in-progress week handling, price-level ladder, no scoring, weekly point-in-time replay script (`scripts/replay_regime.py`), and an offline self-contained HTML dashboard (`scripts/render_regime_html.py`) linking back to the Markdown report and existing sub-reports
+- `monitor-gpu-rental` - weekly GPU rental price (算力) monitor for H100 / H200 / B200 / B300: Silicon Data as the main index cross-checked against Ornn OCPI (7-day means), a `信号打架` state that blocks one-sided calls when the two indices move in opposite directions on 2+ GPUs, leading signals, directional views compared with the previous snapshot, and a concise HTML page for non-expert readers
 - `monitor-gold` - gold bubble risk and macro signal analysis
 - `research-reflexivity` - Soros-style reflexivity analysis with quick (5-minute stage check) and deep (full-cycle) modes
 - `research-reportify` - fixed-template structured stock research report with a buy-side-grade decision layer (3-scenario valuation, falsifiable thesis, catalysts, tracking dashboard)
@@ -298,6 +307,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（只读周期判断汇总；仅适用于已登记指数）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，单文件自包含、离线可开，链接回 md 与子报告）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.json`（快照 JSON，与 HTML 同名成对，供网站发布脚本读取）
+  - `output/monitor/monitor-gpu-rental-{YYYY-MM-DD}.md`、`.html`、`.json`（算力监控三件套，同名成组）
   - `output/monitor/monitor-gold-{analysis-type}-{date}.md`
   - `output/monitor/monitor-us-market-{YYYY-MM-DD}.md`
 - Report index: `output/index.md` and `output/index.html`
@@ -333,6 +343,7 @@ Primary sources used by the packaged skills:
 - Yahoo Finance (`yfinance`)
 - CFTC COT data
 - Web search for current market/news context
+- Silicon Data and Ornn public GPU rental indices, via `monitor-gpu-rental/scripts/gpu_rental.py`
 - StockCheck index pages (weekly index-level TTM P/E and P/B for SOX / NDX / SPX), via `market-data-router/scripts/index_valuation.py`
 
 Index caliber conventions:
@@ -345,6 +356,7 @@ Reference cache:
 - `output/cache/market-data/`
 - `output/cache/market-data/index-cycle/` - fixed cycle cache (`{CODE}-close.csv`, `{CODE}-cycles.json`)
 - `output/cache/market-data/nhnl/` - fixed NH-NL breadth cache (`nhnl_daily_{CODE}.csv`)
+- `output/cache/market-data/gpu-rental/` - GPU rental index readings (`series.csv`, grows with each fetch) and weekly notes
 - `output/cache/market-data/index-valuation/` - shared index valuation series (`{CODE}-pe.csv`, `{CODE}-pb.csv`, `{CODE}.meta.json`)
 
 ## Dependencies

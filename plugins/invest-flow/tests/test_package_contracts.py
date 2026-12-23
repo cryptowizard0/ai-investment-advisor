@@ -23,6 +23,7 @@ EXPECTED_SKILLS = {
     "monitor-ai-infrastructure",
     "monitor-chain-alpha-delivery",
     "monitor-gold",
+    "monitor-gpu-rental",
     "monitor-index-cycle",
     "monitor-index-valuation",
     "monitor-market-regime",
