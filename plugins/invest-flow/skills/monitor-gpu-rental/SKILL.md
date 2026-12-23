@@ -58,4 +58,4 @@ python plugins/invest-flow/skills/monitor-gpu-rental/scripts/render_gpu_rental.p
 ## 边界
 
 - 租金涨跌不等于相关股票涨跌。要研究公司，转 `research-stock`；要找板块，转 `monitor-ai-infrastructure`。
-- 两家指数的数据有各自的使用条款。本地研究可以用；要公开发布网页，先确认条款允许再展示。
+- 两家指数的条款（[Silicon Data](https://www.silicondata.com/terms-of-use)、[Ornn](https://data.ornn.com/terms)，2026-12-23 查阅）都限制未经书面同意的展示、转发、自动下载和存成数据库。没有书面同意，不要把报告放到别人能打开的网站上；长期自动抓取前也应先取得同意。
