@@ -78,10 +78,21 @@ class RefreshTests(IndexCloseTestCase):
 
     def test_running_session_is_dropped_by_the_index_own_market(self) -> None:
         raw = closes(end="2026-12-23")
-        morning = datetime(2026, 12, 23, 4, tzinfo=timezone.utc)  # noon in Shanghai
-        evening = datetime(2026, 12, 23, 10, tzinfo=timezone.utc)  # 05:00 in New York
-        for code, now, last in (("000688", morning, "2026-12-22"), ("000688", evening, "2026-12-23"),
-                                ("SOX", evening, "2026-12-22")):
+        morning = datetime(2026, 12, 23, 4, tzinfo=timezone.utc)  # noon in Shanghai / 13:00 in Tokyo
+        tokyo_done = datetime(2026, 12, 23, 7, 1, tzinfo=timezone.utc)  # 16:01 JST, 15:01 HK/SH
+        evening = datetime(2026, 12, 23, 10, tzinfo=timezone.utc)  # 05:00 in New York, 18:00 HK
+        for code, now, last in (
+            ("000688", morning, "2026-12-22"),
+            ("000688", evening, "2026-12-23"),
+            ("000300", morning, "2026-12-22"),
+            ("000300", evening, "2026-12-23"),
+            ("N225", morning, "2026-12-22"),
+            ("N225", tokyo_done, "2026-12-23"),
+            ("HSI", tokyo_done, "2026-12-22"),
+            ("HSI", evening, "2026-12-23"),
+            ("SOX", evening, "2026-12-22"),
+            ("DJI", evening, "2026-12-22"),
+        ):
             with self.subTest(code=code, now=now):
                 cleaned = ic.clean_closes(raw, ENTRIES[code], now)
                 self.assertEqual(str(cleaned.index[-1].date()), last)

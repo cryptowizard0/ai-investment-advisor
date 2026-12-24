@@ -127,6 +127,8 @@ class CleanBarsTests(unittest.TestCase):
         self.assertEqual(self.last("688002.SS", "2026-12-22T06:59:00+00:00"), "2026-12-21")
         self.assertEqual(self.last("688002.SS", "2026-12-22T07:31:00+00:00"), "2026-12-22")
         self.assertEqual(self.last("0700.HK", "2026-12-22T08:10:00+00:00"), "2026-12-21")
+        self.assertEqual(self.last("7203.T", "2026-12-22T06:59:00+00:00"), "2026-12-21")
+        self.assertEqual(self.last("7203.T", "2026-12-22T07:01:00+00:00"), "2026-12-22")
 
     def test_blank_closes_are_not_written(self) -> None:
         raw = bars()
@@ -218,7 +220,8 @@ class RegistryTests(unittest.TestCase):
     def test_every_registered_index_has_a_dated_sourced_list(self) -> None:
         entries = db.load_registry()
         self.assertEqual({e["code"] for e in entries},
-                         {"SOX", "NDX", "SPX", "000688", "399006", "HSTECH"})
+                         {"SOX", "NDX", "SPX", "DJI", "000688", "399006", "000300",
+                          "HSTECH", "HSI", "N225"})
         for entry in entries:
             with self.subTest(code=entry["code"]):
                 header = (db.SKILLS_ROOT / entry["constituents_file"]).read_text(encoding="utf-8")
@@ -229,8 +232,15 @@ class RegistryTests(unittest.TestCase):
                 self.assertLessEqual(abs(len(members) - entry["nominal_constituents"]), 3)
                 self.assertEqual(len({db.MARKETS[db.market_of(s)][0] for s in members}), 1)
 
-    def test_mainland_and_hong_kong_codes_use_yahoo_form(self) -> None:
-        patterns = {"000688": r"68\d{4}\.SS", "399006": r"30\d{4}\.SZ", "HSTECH": r"\d{4}\.HK"}
+    def test_mainland_hong_kong_and_japan_codes_use_yahoo_form(self) -> None:
+        patterns = {
+            "000688": r"68\d{4}\.SS",
+            "399006": r"30\d{4}\.SZ",
+            "000300": r"(?:6[08]\d{4}\.SS|[03]\d{5}\.SZ)",
+            "HSTECH": r"\d{4}\.HK",
+            "HSI": r"\d{4}\.HK",
+            "N225": r"\d{3}[0-9A-Z]\.T",
+        }
         for entry in db.load_registry():
             for symbol in db.constituents(entry) if entry["code"] in patterns else []:
                 self.assertTrue(re.fullmatch(patterns[entry["code"]], symbol), symbol)

@@ -58,6 +58,7 @@ MARKETS = {
     "SS": ("Asia/Shanghai", time(15, 0)),
     "SZ": ("Asia/Shanghai", time(15, 0)),
     "HK": ("Asia/Hong_Kong", time(16, 0)),
+    "T": ("Asia/Tokyo", time(15, 30)),
 }
 CLOSE_MARGIN = timedelta(minutes=30)
 SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9-]*(\.[A-Z]{1,3})?")

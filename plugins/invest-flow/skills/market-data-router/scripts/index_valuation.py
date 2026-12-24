@@ -31,9 +31,11 @@ import csv
 import io
 import json
 import math
+import re
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -52,10 +54,39 @@ DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y")
 
 STOCKCHECK_URL = "https://www.getstockcheck.com/en/index/{symbol}/"
 STOCKCHECK_MARKER = "__SSG_CHART__ = "
-STOCKCHECK_SYMBOLS = {"SOX": "SOX.GI", "NDX": "NDX.GI", "SPX": "SPX.GI",
-                      "000688": "000688.SH", "399006": "399006.SZ", "HSTECH": "HSTECH.HK"}
+STOCKCHECK_SYMBOLS = {
+    "SOX": "SOX.GI",
+    "NDX": "NDX.GI",
+    "SPX": "SPX.GI",
+    "DJI": "DJI.GI",
+    "000688": "000688.SH",
+    "000300": "000300.SH",
+    "399006": "399006.SZ",
+    "HSTECH": "HSTECH.HK",
+    "HSI": "HSI.HK",
+}
 STOCKCHECK_METRICS = ("pe", "pb")
 STOCKCHECK_CALIBER = "供应商指数级，聚合公式未公开"
+
+NIKKEI_CODES = frozenset({"N225"})
+NIKKEI_DATALOAD_URL = (
+    "https://indexes.nikkei.co.jp/en/nkave/statistics/dataload"
+    "?list={metric}&year={year}&month={month}"
+)
+NIKKEI_ARCHIVE_URL = "https://indexes.nikkei.co.jp/en/nkave/archives/data?list={metric}"
+NIKKEI_METRIC_MAP = {"pe": "per", "pb": "pbr"}
+NIKKEI_CALIBERS = {
+    "pe": "日经官方市值加权（Market Cap Basis；预期盈利口径）",
+    "pb": "日经官方市值加权（Market Cap Basis）",
+}
+NIKKEI_HISTORY_YEARS = 11
+NIKKEI_MAX_WORKERS = 8
+NIKKEI_ROW_RE = re.compile(
+    r"<tr>\s*(?:<!--[^>]*-->\s*)?<td>([^<]+)</td>\s*(?:<!--[^>]*-->\s*)?<td>([^<]+)</td>",
+    re.S,
+)
+
+KNOWN_CODES = tuple(STOCKCHECK_SYMBOLS) + tuple(sorted(NIKKEI_CODES))
 USER_AGENT = "Mozilla/5.0 (compatible; index-valuation-cache/1.0)"
 RETRY_PAUSES = (5,)
 # The source publishes weekly and with a lag, so what counts is when it was last
@@ -367,6 +398,134 @@ def fetch_stockcheck_html(symbol: str, timeout: float = 30.0) -> str:
         raise RuntimeError(f"StockCheck fetch failed for {symbol}: {exc}") from exc
 
 
+# --------------------------------------------------------------------------
+# Nikkei Indexes official PER / PBR (Market Cap Basis, daily)
+# --------------------------------------------------------------------------
+
+
+def parse_nikkei_valuation(html: str) -> Series:
+    """Extract daily Market Cap Basis PER or PBR from a Nikkei dataload fragment."""
+    rows: dict[date, float] = {}
+    for raw_day, raw_val in NIKKEI_ROW_RE.findall(html):
+        val_text = raw_val.strip().replace(",", "")
+        if not val_text or val_text in {"-", "—", "N/A"}:
+            continue
+        try:
+            day = datetime.strptime(raw_day.strip(), "%b/%d/%Y").date()
+            value = float(val_text)
+        except ValueError:
+            continue
+        if value > 0:
+            rows[day] = value
+    ordered = sorted(rows.items())
+    return Series([d for d, _ in ordered], [v for _, v in ordered])
+
+
+def fetch_nikkei_month(metric_list: str, year: int, month: int,
+                       timeout: float = 20.0) -> str:
+    url = NIKKEI_DATALOAD_URL.format(metric=metric_list, year=year, month=month)
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read().decode("utf-8", errors="replace")
+    except OSError as exc:
+        raise RuntimeError(
+            f"Nikkei fetch failed for {metric_list} {year}-{month:02d}: {exc}"
+        ) from exc
+
+
+def _month_range(start_year: int, start_month: int,
+                 end_year: int, end_month: int) -> list[tuple[int, int]]:
+    months: list[tuple[int, int]] = []
+    year, month = start_year, start_month
+    while (year, month) <= (end_year, end_month):
+        months.append((year, month))
+        if month == 12:
+            year, month = year + 1, 1
+        else:
+            month += 1
+    return months
+
+
+def _nikkei_months(existing_end: date | None, now: datetime) -> list[tuple[int, int]]:
+    end = now.astimezone(timezone.utc).date()
+    if existing_end is not None and existing_end <= end:
+        return _month_range(existing_end.year, existing_end.month, end.year, end.month)
+    return _month_range(end.year - NIKKEI_HISTORY_YEARS, 1, end.year, end.month)
+
+
+def _fetch_nikkei_series(
+    metric: str,
+    months: list[tuple[int, int]],
+    fetch_month: Callable[[str, int, int], str],
+) -> Series:
+    metric_list = NIKKEI_METRIC_MAP[metric]
+
+    def one(ym: tuple[int, int]) -> Series:
+        year, month = ym
+        last_exc: Exception | None = None
+        for pause in (0, *RETRY_PAUSES):
+            time.sleep(pause)
+            try:
+                return parse_nikkei_valuation(fetch_month(metric_list, year, month))
+            except Exception as exc:
+                last_exc = exc
+        raise RuntimeError(f"{year}-{month:02d} 抓取出错：{type(last_exc).__name__}: {last_exc}")
+
+    if len(months) <= 1:
+        parts = [one(ym) for ym in months]
+    else:
+        workers = min(NIKKEI_MAX_WORKERS, len(months))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            parts = list(pool.map(one, months))
+
+    merged: dict[date, float] = {}
+    for part in parts:
+        merged.update(zip(part.dates, part.values))
+    ordered = sorted(merged.items())
+    return Series([d for d, _ in ordered], [v for _, v in ordered])
+
+
+def _refresh_nikkei(
+    cache_dir: Path,
+    code: str,
+    metrics: list[str],
+    now: datetime,
+    fetch_month: Callable[[str, int, int], str],
+) -> list[str]:
+    reasons: list[str] = []
+    for metric in metrics:
+        label = METRIC_LABELS[metric]
+        caliber = NIKKEI_CALIBERS[metric]
+        info = metric_info(cache_dir, code, metric)
+        existing_end: date | None = None
+        if info.get("caliber") == caliber and info.get("end"):
+            existing_end = date.fromisoformat(info["end"])
+        months = _nikkei_months(existing_end, now)
+        try:
+            fresh = _fetch_nikkei_series(metric, months, fetch_month)
+        except Exception as exc:
+            reasons.append(f"{label} 抓取出错：{type(exc).__name__}: {exc}")
+            continue
+        if not fresh:
+            reasons.append(f"{label} 返回为空")
+        elif (info.get("caliber") == caliber
+              and fresh.dates[-1].isoformat() < (info.get("end") or "")):
+            reasons.append(f"{label} 最新日期倒退（{info['end']} → {fresh.dates[-1]}）")
+        else:
+            try:
+                store(
+                    cache_dir, code, metric, fresh,
+                    source="Nikkei Indexes",
+                    caliber=caliber,
+                    frequency="日度",
+                    url=NIKKEI_ARCHIVE_URL.format(metric=NIKKEI_METRIC_MAP[metric]),
+                )
+            except ValueError as exc:
+                reasons.append(f"{label} 未写入：{exc}")
+    return reasons
+
+
 def store(cache_dir: Path, code: str, metric: str, fresh: Series, *, source: str,
           caliber: str, frequency: str, url: str | None) -> Series:
     path = series_path(cache_dir, code, metric)
@@ -416,6 +575,7 @@ def is_due(info: dict, now: datetime) -> bool:
 def refresh(codes: Iterable[str], cache_dir: Path, *, force: bool = False,
             symbols: dict[str, str] | None = None,
             fetch: Callable[[str], str] | None = None,
+            fetch_nikkei: Callable[[str, int, int], str] | None = None,
             now: datetime | None = None, locked: bool = False) -> RefreshResult:
     """Fetch P/E and P/B of each index unless that was done within the last week.
 
@@ -423,7 +583,9 @@ def refresh(codes: Iterable[str], cache_dir: Path, *, force: bool = False,
     so the next run tries again. Unreadable metadata only fails its own index.
     ``locked`` means the caller already holds the refresh lock of ``cache_dir``.
     """
-    symbols, fetch = symbols or STOCKCHECK_SYMBOLS, fetch or fetch_stockcheck_html
+    symbols = STOCKCHECK_SYMBOLS if symbols is None else symbols
+    fetch = fetch or fetch_stockcheck_html
+    fetch_nikkei = fetch_nikkei or fetch_nikkei_month
     now = now or datetime.now(timezone.utc)
     result = RefreshResult()
     with cache_paths.refresh_lock(cache_dir, held=locked):  # storing is read-then-write
@@ -437,7 +599,10 @@ def refresh(codes: Iterable[str], cache_dir: Path, *, force: bool = False,
             if not due:
                 result.skipped.append(code)
                 continue
-            reasons = _refresh_code(cache_dir, code, symbols.get(code), due, fetch)
+            if code in NIKKEI_CODES and code not in symbols:
+                reasons = _refresh_nikkei(cache_dir, code, due, now, fetch_nikkei)
+            else:
+                reasons = _refresh_code(cache_dir, code, symbols.get(code), due, fetch)
             if reasons:
                 result.stale[code] = reasons
             else:
@@ -487,10 +652,11 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     cache_dir = Path(args.cache_dir)
     symbols = {args.code[0].upper(): args.symbol} if args.symbol else STOCKCHECK_SYMBOLS
     for code in args.code:
-        if code.upper() not in symbols:
+        upper = code.upper()
+        if upper not in symbols and (args.symbol or upper not in NIKKEI_CODES):
             raise SystemExit(
-                f"error: no StockCheck symbol known for {code}; pass --symbol "
-                f"(known: {', '.join(sorted(STOCKCHECK_SYMBOLS))})"
+                f"error: no valuation source known for {code}; pass --symbol for StockCheck "
+                f"(known: {', '.join(sorted(KNOWN_CODES))})"
             )
     result = refresh(args.code, cache_dir, force=True, symbols=symbols)
     for code in result.updated:
@@ -546,9 +712,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
-    fetch = sub.add_parser("fetch", help="fetch StockCheck weekly P/E and P/B")
+    fetch = sub.add_parser("fetch", help="fetch index P/E and P/B (StockCheck / Nikkei)")
     fetch.add_argument("--code", action="append", required=True,
-                       help=f"index code, repeatable ({', '.join(STOCKCHECK_SYMBOLS)})")
+                       help=f"index code, repeatable ({', '.join(KNOWN_CODES)})")
     fetch.add_argument("--symbol", help="override StockCheck symbol (single --code only)")
     fetch.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
     fetch.set_defaults(func=cmd_fetch)

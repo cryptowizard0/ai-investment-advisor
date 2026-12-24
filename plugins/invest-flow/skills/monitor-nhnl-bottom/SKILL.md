@@ -40,7 +40,7 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 
 ### 1. 确定样本与基准
 
-- 内置 6 个已登记指数：`--preset sox|ndx|spx|000688|399006|hstech`。清单在 `assets/{code}-constituents.txt`，由 `monitor-market-regime/assets/index-registry.json` 引用；生效日期、核对日期和来源写在文件头，报告里的“口径日期”取自这里。
+- 内置 10 个已登记指数：`--preset sox|ndx|spx|dji|000688|399006|000300|hstech|hsi|n225`。清单在 `assets/{code}-constituents.txt`，由 `monitor-market-regime/assets/index-registry.json` 引用；生效日期、核对日期和来源写在文件头，报告里的“口径日期”取自这里。
 - 调仓后只改对应清单和文件头（代码用 Yahoo 格式，如 `688002.SS`、`300750.SZ`、`0700.HK`）；日线池里已移出股票的文件保留不删。
 - 其他指数/行业：整理成分清单为一行一个 ticker 的文本文件，用 `--tickers-file` + `--index-symbol` + `--label {CODE}`（脚本会自动将 `{CODE}` 规范为大写）。样本 <20 时先警告用户颗粒过粗。
 - 纳指统一用纳斯达克 100（`--preset ndx`，对应 `^NDX`），与 `monitor-index-cycle`、`monitor-index-valuation` 同口径。
