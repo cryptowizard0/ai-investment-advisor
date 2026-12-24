@@ -58,8 +58,15 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 @contextlib.contextmanager
-def refresh_lock(root: Path | None = None) -> Iterator[None]:
-    """Exclusive, crash-safe lock on a cache directory; fails at once when taken."""
+def refresh_lock(root: Path | None = None, *, held: bool = False) -> Iterator[None]:
+    """Exclusive, crash-safe lock on a cache directory; fails at once when taken.
+
+    The lock cannot be taken twice, not even by one process: pass ``held`` when
+    the caller already has it.
+    """
+    if held:
+        yield
+        return
     base = root or cache_root()
     base.mkdir(parents=True, exist_ok=True)
     try:

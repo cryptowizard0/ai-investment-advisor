@@ -32,11 +32,12 @@ import io
 import json
 import math
 import sys
+import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Iterable, Sequence
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -51,10 +52,15 @@ DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y")
 
 STOCKCHECK_URL = "https://www.getstockcheck.com/en/index/{symbol}/"
 STOCKCHECK_MARKER = "__SSG_CHART__ = "
-STOCKCHECK_SYMBOLS = {"SOX": "SOX.GI", "NDX": "NDX.GI", "SPX": "SPX.GI"}
+STOCKCHECK_SYMBOLS = {"SOX": "SOX.GI", "NDX": "NDX.GI", "SPX": "SPX.GI",
+                      "000688": "000688.SH", "399006": "399006.SZ", "HSTECH": "HSTECH.HK"}
 STOCKCHECK_METRICS = ("pe", "pb")
 STOCKCHECK_CALIBER = "供应商指数级，聚合公式未公开"
 USER_AGENT = "Mozilla/5.0 (compatible; index-valuation-cache/1.0)"
+RETRY_PAUSES = (5,)
+# The source publishes weekly and with a lag, so what counts is when it was last
+# asked, not how old its latest observation is.
+REFRESH_AFTER_DAYS = 7
 
 METRIC_LABELS = {"pe": "TTM P/E", "pb": "P/B", "ps": "TTM P/S"}
 
@@ -261,6 +267,16 @@ def meta_path(cache_dir: Path, code: str) -> Path:
     return cache_dir / f"{code.upper()}.meta.json"
 
 
+def read_meta(path: Path) -> dict:
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise ValueError(f"{path}: not a JSON object")
+    return meta
+
+
 def meta_for_series_file(path: Path) -> dict | None:
     """Metadata next to a cache file named ``{CODE}-{metric}.csv`` (None if absent)."""
     stem = path.stem
@@ -270,13 +286,13 @@ def meta_for_series_file(path: Path) -> dict | None:
     candidate = path.with_name(f"{code}.meta.json")
     if not candidate.exists():
         return None
-    return json.loads(candidate.read_text(encoding="utf-8"))
+    return read_meta(candidate)
 
 
 def update_meta(cache_dir: Path, code: str, metric: str, series: Series, *,
                 source: str, caliber: str, frequency: str, url: str | None = None) -> dict:
     path = meta_path(cache_dir, code)
-    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    meta = read_meta(path) if path.exists() else {}
     meta["code"] = code.upper()
     metrics = meta.setdefault("metrics", {})
     metrics[metric.lower()] = {
@@ -370,28 +386,121 @@ def store(cache_dir: Path, code: str, metric: str, fresh: Series, *, source: str
 
 
 # --------------------------------------------------------------------------
+# Refreshing
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class RefreshResult:
+    updated: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)  # asked less than a week ago
+    stale: dict[str, list[str]] = field(default_factory=dict)  # code -> reasons
+
+
+def metric_info(cache_dir: Path, code: str, metric: str) -> dict:
+    """Metadata of one cached series ({} when the series is not there)."""
+    path = series_path(cache_dir, code, metric)
+    if not path.exists():
+        return {}
+    return ((meta_for_series_file(path) or {}).get("metrics") or {}).get(metric) or {}
+
+
+def is_due(info: dict, now: datetime) -> bool:
+    """Whole days, so that a weekly job starting a few seconds early is not skipped."""
+    if not info.get("updated_at"):
+        return True
+    updated = datetime.fromisoformat(info["updated_at"]).astimezone(timezone.utc)
+    return (now.astimezone(timezone.utc).date() - updated.date()).days >= REFRESH_AFTER_DAYS
+
+
+def refresh(codes: Iterable[str], cache_dir: Path, *, force: bool = False,
+            symbols: dict[str, str] | None = None,
+            fetch: Callable[[str], str] | None = None,
+            now: datetime | None = None, locked: bool = False) -> RefreshResult:
+    """Fetch P/E and P/B of each index unless that was done within the last week.
+
+    A series that cannot be refreshed keeps its file and its old ``updated_at``,
+    so the next run tries again. Unreadable metadata only fails its own index.
+    ``locked`` means the caller already holds the refresh lock of ``cache_dir``.
+    """
+    symbols, fetch = symbols or STOCKCHECK_SYMBOLS, fetch or fetch_stockcheck_html
+    now = now or datetime.now(timezone.utc)
+    result = RefreshResult()
+    with cache_paths.refresh_lock(cache_dir, held=locked):  # storing is read-then-write
+        for code in dict.fromkeys(c.upper() for c in codes):
+            try:
+                infos = {m: metric_info(cache_dir, code, m) for m in STOCKCHECK_METRICS}
+            except ValueError as exc:
+                result.stale[code] = [f"元数据无法读取：{exc}"]
+                continue
+            due = [m for m, info in infos.items() if force or is_due(info, now)]
+            if not due:
+                result.skipped.append(code)
+                continue
+            reasons = _refresh_code(cache_dir, code, symbols.get(code), due, fetch)
+            if reasons:
+                result.stale[code] = reasons
+            else:
+                result.updated.append(code)
+    return result
+
+
+def _refresh_code(cache_dir: Path, code: str, symbol: str | None, metrics: list[str],
+                  fetch: Callable[[str], str]) -> list[str]:
+    """Store the wanted metrics; returns why any of them could not be refreshed."""
+    if symbol is None:
+        return ["没有登记 StockCheck 代码"]
+    for pause in (0, *RETRY_PAUSES):
+        time.sleep(pause)
+        try:
+            parsed, error = parse_stockcheck(fetch(symbol)), None
+            break
+        except Exception as exc:  # vendor/network errors vary; the other indices go on
+            parsed, error = {}, f"抓取出错：{type(exc).__name__}: {exc}"
+    if error:
+        return [error]
+    reasons = []
+    for metric in metrics:
+        label, fresh = METRIC_LABELS[metric], parsed.get(metric)
+        info = metric_info(cache_dir, code, metric)
+        if not fresh:
+            reasons.append(f"{label} 返回为空")
+        elif (info.get("caliber") == STOCKCHECK_CALIBER
+              and fresh.dates[-1].isoformat() < (info.get("end") or "")):
+            reasons.append(f"{label} 最新日期倒退（{info['end']} → {fresh.dates[-1]}）")
+        else:
+            try:
+                store(cache_dir, code, metric, fresh, source="StockCheck",
+                      caliber=STOCKCHECK_CALIBER, frequency="周度",
+                      url=STOCKCHECK_URL.format(symbol=symbol))
+            except ValueError as exc:  # another caliber, or an unreadable old file
+                reasons.append(f"{label} 未写入：{exc}")
+    return reasons
+
+
+# --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
     cache_dir = Path(args.cache_dir)
+    symbols = {args.code[0].upper(): args.symbol} if args.symbol else STOCKCHECK_SYMBOLS
     for code in args.code:
-        symbol = args.symbol or STOCKCHECK_SYMBOLS.get(code.upper())
-        if symbol is None:
+        if code.upper() not in symbols:
             raise SystemExit(
                 f"error: no StockCheck symbol known for {code}; pass --symbol "
                 f"(known: {', '.join(sorted(STOCKCHECK_SYMBOLS))})"
             )
-        parsed = parse_stockcheck(fetch_stockcheck_html(symbol))
-        url = STOCKCHECK_URL.format(symbol=symbol)
-        for metric, fresh in parsed.items():
-            merged = store(cache_dir, code, metric, fresh, source="StockCheck",
-                           caliber=STOCKCHECK_CALIBER, frequency="周度", url=url)
-            print(f"{code.upper()} {metric}: {len(merged)} obs "
-                  f"{merged.dates[0]} -> {merged.dates[-1]} "
+    result = refresh(args.code, cache_dir, force=True, symbols=symbols)
+    for code in result.updated:
+        for metric in STOCKCHECK_METRICS:
+            info = metric_info(cache_dir, code, metric)
+            print(f"{code} {metric}: {info['observations']} obs {info['start']} -> {info['end']} "
                   f"-> {series_path(cache_dir, code, metric)}")
-    return 0
+    for code, reasons in result.stale.items():
+        print(f"error: {code}: {'；'.join(reasons)}", file=sys.stderr)
+    return 1 if result.stale else 0
 
 
 def cmd_import(args: argparse.Namespace) -> int:
@@ -399,8 +508,9 @@ def cmd_import(args: argparse.Namespace) -> int:
     fresh = load_series(Path(args.file), args.value_column)
     if not len(fresh):
         raise SystemExit(f"error: no positive values in {args.file}")
-    merged = store(cache_dir, args.code, args.metric, fresh, source=args.source,
-                   caliber=args.caliber, frequency=args.frequency, url=None)
+    with cache_paths.refresh_lock(cache_dir):  # merge is read-then-write
+        merged = store(cache_dir, args.code, args.metric, fresh, source=args.source,
+                       caliber=args.caliber, frequency=args.frequency, url=None)
     print(f"{args.code.upper()} {args.metric}: {len(merged)} obs -> "
           f"{series_path(cache_dir, args.code, args.metric)}")
     return 0
@@ -438,7 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     fetch = sub.add_parser("fetch", help="fetch StockCheck weekly P/E and P/B")
     fetch.add_argument("--code", action="append", required=True,
-                       help="index code, repeatable (SOX, NDX, SPX)")
+                       help=f"index code, repeatable ({', '.join(STOCKCHECK_SYMBOLS)})")
     fetch.add_argument("--symbol", help="override StockCheck symbol (single --code only)")
     fetch.add_argument("--cache-dir", default=str(DEFAULT_CACHE_DIR))
     fetch.set_defaults(func=cmd_fetch)
@@ -468,11 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "fetch" and args.symbol and len(args.code) > 1:
         raise SystemExit("error: --symbol applies to a single --code")
-    if args.command == "show":
-        return args.func(args)
     try:
-        with cache_paths.refresh_lock(Path(args.cache_dir)):  # merge is read-then-write
-            return args.func(args)
+        return args.func(args)
     except cache_paths.RefreshLocked as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

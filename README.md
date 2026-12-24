@@ -316,7 +316,7 @@ Recurring reads and index checks that work well as scheduled tasks or event-trig
 
 | Skill | Purpose | Use when |
 |---|---|---|
-| `market-data-router` | Routed market-data fetching and fallback logic, plus the shared index valuation cache and percentile definition used by the index skills. | Another workflow needs bars, quote data, options context, or cached market data. |
+| `market-data-router` | Routed market-data fetching and fallback logic, a one-command data refresh for the index monitors (`refresh_index_data.py --all`), plus the shared index valuation cache and percentile definition used by the index skills. | Another workflow needs bars, quote data, options context, or cached market data. |
 | `output-report-index` | Markdown and static HTML index pages for generated reports. | You explicitly ask to generate or update the report index under `output/`. |
 
 ## Use Skills In Agent

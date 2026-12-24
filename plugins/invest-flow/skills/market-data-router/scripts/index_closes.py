@@ -31,6 +31,7 @@ import pandas as pd
 import cache_paths
 import daily_bars
 from cache_paths import RefreshLocked, refresh_lock, write_atomic
+from daily_bars import IndexReport
 
 EARLIEST = "1900-01-01"
 FAR_FUTURE = "2050-12-31"
@@ -217,14 +218,15 @@ class RefreshResult:
 
 def refresh(entries: Iterable[dict], root: Path | None = None, *,
             fetch: Callable[[dict], pd.Series] = download, replace: bool = False,
-            now: datetime | None = None) -> RefreshResult:
+            now: datetime | None = None, locked: bool = False) -> RefreshResult:
     """Fetch each index and replace its file when the new history is sound.
 
     ``replace`` skips the comparison with the old file, for a deliberate change
-    of source. An empty result never replaces anything.
+    of source. An empty result never replaces anything. ``locked`` means the
+    caller already holds the refresh lock of ``root``.
     """
     result = RefreshResult()
-    with refresh_lock(root):
+    with refresh_lock(root, held=locked):
         status = load_status(root)
         for entry in entries:
             code = entry["code"]
@@ -305,28 +307,27 @@ def lag(entry: dict, last: pd.Timestamp, root: Path | None = None,
 # --------------------------------------------------------------------------
 
 
-def _print_index(entry: dict, root: Path | None) -> bool:
-    """Summary of one index; False when its closes need attention."""
+def report_index(entry: dict, root: Path | None = None) -> IndexReport:
+    """What the cache holds for one index, without network access."""
     code = entry["code"]
     status = load_status(root).get(code, {})
     failed = status.get("reason") if status.get("status") == "stale" else None
     try:
         closes = read_closes(code, root)
     except ValueError as exc:
-        print(f"{code}: {exc}")
-        return False
+        return IndexReport(f"{code}:", problems=[str(exc)])
     if closes is None or closes.empty:
-        print(f"{code}: 没有收盘数据" + (f"：{failed}" if failed else ""))
-        return False
+        return IndexReport(f"{code}:", problems=["没有收盘数据" + (f"：{failed}" if failed else "")])
     last = closes.index[-1]
     source = f"{status['source']} {status['symbol']}" if "source" in status else "未记录"
-    print(f"{code}: 截止日 {last.date()}，{closes.index[0].date()} 起 {len(closes)} 行，来源 {source}")
+    report = IndexReport(f"{code}: 截止日 {last.date()}，{closes.index[0].date()} 起 "
+                         f"{len(closes)} 行，来源 {source}", str(last.date()))
     if failed:
-        print(f"  过期：{failed}（保留旧文件）")
+        report.problems.append(f"过期：{failed}（保留旧文件）")
     behind = lag(entry, last, root)
     if behind:
-        print(f"  落后：{behind}")
-    return not (failed or behind)
+        report.problems.append(f"落后：{behind}")
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -355,7 +356,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         print(f"更新 {len(result.updated)} 个指数，失败 {len(result.stale)} 个")
-    healthy = [_print_index(entry, args.cache_root) for entry in entries]
+    healthy = [report_index(entry, args.cache_root).print() for entry in entries]
     return 0 if all(healthy) else 1
 
 

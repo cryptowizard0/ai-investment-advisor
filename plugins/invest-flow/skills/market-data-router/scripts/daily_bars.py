@@ -181,17 +181,18 @@ class RefreshResult:
 
 def refresh(symbols: Iterable[str], root: Path | None = None, *,
             start: str = DEFAULT_START, download: Downloader = download_yahoo,
-            now: datetime | None = None) -> RefreshResult:
+            now: datetime | None = None, locked: bool = False) -> RefreshResult:
     """Fetch each distinct symbol and replace its file when the data is sound.
 
     Symbols missing from a batch are retried once. Batches never mix markets.
+    ``locked`` means the caller already holds the refresh lock of ``root``.
     """
     by_market: dict[str, list[str]] = {}
     for symbol in dict.fromkeys(symbols):
         by_market.setdefault(market_of(symbol), []).append(symbol)
 
     result = RefreshResult()
-    with refresh_lock(root):
+    with refresh_lock(root, held=locked):
         status = load_status(root)
         status_path = cache_paths.daily_bars_dir(root) / STATUS_NAME
         for members in by_market.values():
@@ -342,27 +343,48 @@ def select_entries(codes: list[str] | None, everything: bool) -> list[dict]:
     return [registry[c.upper()] for c in dict.fromkeys(codes)]
 
 
-def _print_index(entry: dict, root: Path | None) -> bool:
-    """One summary line per index; False when its data needs attention."""
+@dataclass
+class IndexReport:
+    """State of one index's cached data, shared with ``index_closes``."""
+
+    summary: str
+    cutoff: str | None = None
+    problems: list[str] = field(default_factory=list)  # any of these fails the run
+    notices: list[str] = field(default_factory=list)
+
+    def print(self) -> bool:
+        print("\n  ".join([self.summary, *self.problems, *self.notices]))
+        return not self.problems
+
+
+def report_index(entry: dict, root: Path | None = None) -> IndexReport:
+    """What the pool holds for one index, without network access."""
     members = constituents(entry)
     pool = load_closes(members, root)
     cutoff = coverage_cutoff(pool)
-    print(f"{entry['code']}: {len(members)} 只，截止日 {cutoff.date() if cutoff is not None else '无'}，"
-          f"缺文件 {len(pool.missing)}，过期 {len(pool.stale)}，无成交 {len(pool.frozen)}")
+    day = str(cutoff.date()) if cutoff is not None else None
+    report = IndexReport(
+        f"{entry['code']}: {len(members)} 只，截止日 {day or '无'}，"
+        f"缺文件 {len(pool.missing)}，过期 {len(pool.stale)}，无成交 {len(pool.frozen)}", day)
+    status = load_status(root)
     for symbol in pool.missing:
-        print(f"  缺文件 {symbol}")
-    for symbol, reason in pool.stale.items():
-        print(f"  过期 {symbol}：{reason}（保留至 {pool.closes[symbol].last_valid_index().date()}）")
+        failed = status.get(symbol, {})
+        reason = failed.get("reason") if failed.get("status") == "stale" else None
+        report.problems.append(f"缺文件 {symbol}" + (f"：{reason}" if reason else ""))
+    report.problems += [
+        f"过期 {symbol}：{reason}（保留至 {pool.closes[symbol].last_valid_index().date()}）"
+        for symbol, reason in pool.stale.items()]
     dates = pool.closes.index
-    late = cutoff is None or cutoff < dates[-1]
-    if late and len(dates):
-        print(f"  覆盖率不足：最新日期 {dates[-1].date()} 只有 {coverage(pool).iloc[-1]:.0%} 的成分股有数据")
+    if len(dates) and (cutoff is None or cutoff < dates[-1]):
+        report.problems.append(f"覆盖率不足：最新日期 {dates[-1].date()} 只有 "
+                               f"{coverage(pool).iloc[-1]:.0%} 的成分股有数据")
     for symbol in members:
         if symbol in pool.first and symbol not in pool.stale and pd.isna(pool.closes[symbol].iloc[-1]):
-            print(f"  滞后 {symbol}：最后收盘 {pool.closes[symbol].last_valid_index().date()}")
-    for symbol, since in pool.frozen.items():
-        print(f"  无成交 {symbol}：{since} 之后价格未变（停牌或 Yahoo 停更，请核对）")
-    return not (pool.missing or pool.stale or late)
+            report.notices.append(
+                f"滞后 {symbol}：最后收盘 {pool.closes[symbol].last_valid_index().date()}")
+    report.notices += [f"无成交 {symbol}：{since} 之后价格未变（停牌或 Yahoo 停更，请核对）"
+                       for symbol, since in pool.frozen.items()]
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"更新 {len(result.updated)} 只，失败 {len(result.stale)} 只"
               f"（{len(symbols)} 只次，去重后 {len(set(symbols))} 只）")
-    healthy = [_print_index(entry, args.cache_root) for entry in entries]
+    healthy = [report_index(entry, args.cache_root).print() for entry in entries]
     return 0 if all(healthy) else 1
 
 
