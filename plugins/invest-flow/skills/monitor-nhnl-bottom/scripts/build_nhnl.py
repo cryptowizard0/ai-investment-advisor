@@ -375,14 +375,16 @@ def load_prices(args: argparse.Namespace, tickers: list[str],
         return px.astype(float), index_close
     import yfinance as yf  # network path only
 
+    index_close = None
+    if args.preset:  # first: without it the members are not worth downloading
+        raw, reason = index_closes.download_with_retries(PRESETS[args.preset]["entry"])
+        index_close = raw.dropna().loc[args.start:] if reason is None else raw
+        if index_close.empty:
+            raise SystemExit(f"error: 没有抓到 {args.preset.upper()} 的指数收盘"
+                             f"（{reason or '返回为空'}），请稍后重试")
     px = yf.download(tickers, start=args.start, auto_adjust=True,
                      progress=False)["Close"]
-    index_close = None
-    if args.preset:
-        index_close = index_closes.download(PRESETS[args.preset]["entry"]).dropna().loc[args.start:]
-        if index_close.empty:
-            raise SystemExit(f"error: 没有抓到 {args.preset.upper()} 的指数收盘，请稍后重试")
-    elif index_symbol:
+    if index_symbol and not args.preset:
         raw = yf.download(index_symbol, start=args.start, auto_adjust=True,
                           progress=False)["Close"]
         index_close = raw.iloc[:, 0] if isinstance(raw, pd.DataFrame) else raw

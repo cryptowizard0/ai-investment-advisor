@@ -95,6 +95,20 @@ class RefreshTests(IndexCloseTestCase):
         self.assertEqual(self.refresh({"SOX": pd.Series(dtype=float)}, replace=True).stale,
                          {"SOX": "返回为空"})
 
+    def test_history_cannot_shrink_a_little_at_every_refresh(self) -> None:
+        full = closes(periods=100)
+        self.refresh({"SOX": full})
+        for lost in (1, 2, 3):
+            self.assertEqual(self.refresh({"SOX": full.drop(full.index[10:10 + lost])}).updated, [])
+        self.assertEqual(len(ic.read_closes("SOX", self.root)), 100)
+
+    def test_invented_weekend_rows_are_dropped(self) -> None:
+        self.refresh({"SOX": closes()})
+        raw = closes()
+        raw.loc[pd.Timestamp("2026-12-05")] = 5000.0  # a Saturday
+        self.assertEqual(self.refresh({"SOX": raw}).updated, ["SOX"])
+        self.assertLess(ic.read_closes("SOX", self.root).max(), 5000)
+
     def test_unreadable_old_file_is_reported(self) -> None:
         self.path("SOX").parent.mkdir(parents=True)
         self.path("SOX").write_text("date,close\n2026-12-22,n/a?\n", encoding="utf-8")
@@ -119,8 +133,16 @@ class RejectionTests(unittest.TestCase):
     def test_older_or_shorter_history_is_refused(self) -> None:
         old = closes()
         self.assertIn("倒退", ic.rejection(old, old.iloc[:-1]))
-        self.assertIn("缺少旧文件里的 10 个交易日", ic.rejection(old, old.iloc[10:]))
-        self.assertIn("缺少旧文件里的 6 个交易日", ic.rejection(old, old.drop(old.index[20:26])))
+        self.assertIn("少了 10 个", ic.rejection(old, old.iloc[10:]))
+
+    def test_any_changed_past_session_is_refused_and_named(self) -> None:
+        old = closes()
+        day = old.index[20]
+        reason = ic.rejection(old, old.drop(day))
+        self.assertIn(f"少了 1 个（{day.date()}）", reason)
+        self.assertIn("--replace", reason)
+        reason = ic.rejection(old.drop(day), old)
+        self.assertIn(f"多了 1 个（{day.date()}）", reason)
 
 
 class SourceTests(unittest.TestCase):
@@ -194,7 +216,11 @@ class LagTests(IndexCloseTestCase):
 
         store(1)  # one stray date is not a session
         self.assertIsNone(self.lag("2026-12-18"))
-        store(len(members))
+        store(len(members) // 2 - 1)
+        self.assertIsNone(self.lag("2026-12-18"))
+        path.write_text(json.dumps({members[0]: {"last": "2026-12-22"}}), encoding="utf-8")
+        self.assertIsNone(self.lag("2026-12-18"))  # a pool with one member proves nothing
+        store(len(members) // 2)
         self.assertIn("2026-12-22", self.lag("2026-12-18"))
         self.assertIsNone(self.lag("2026-12-22"))
 

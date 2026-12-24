@@ -293,13 +293,20 @@ class CachedPresetTests(unittest.TestCase):
         yahoo.download.return_value = pd.concat({"Close": prices}, axis=1)
         source = mock.Mock(return_value=self.index_close)
         with (mock.patch.dict(sys.modules, {"yfinance": yahoo}),
+              mock.patch.object(bn.index_closes.time, "sleep"),
               mock.patch.dict(bn.index_closes.PROVIDERS, {"csindex": ("中证指数官网", source)})):
             argv = ["--preset", "000688", "--online", "--format", "json"]
             result = json.loads(bn.run(argv))
-            source.return_value = pd.Series(dtype=float)
-            with self.assertRaisesRegex(SystemExit, "没有抓到 000688 的指数收盘"):
+            source.side_effect = [ConnectionError("reset"), self.index_close]
+            self.assertEqual(json.loads(bn.run(argv)), result)
+            source.side_effect = ConnectionError("reset")
+            with self.assertRaisesRegex(SystemExit, "没有抓到 000688 的指数收盘.*ConnectionError"):
                 bn.run(argv)
-        self.assertEqual(yahoo.download.call_count, 2)  # members only, once per run
+            source.side_effect, source.return_value = None, pd.Series(dtype=float)
+            with self.assertRaisesRegex(SystemExit, "没有抓到 000688 的指数收盘.*返回为空"):
+                bn.run(argv)
+        # Members only, and none when the index is unavailable.
+        self.assertEqual(yahoo.download.call_count, 2)
         self.assertEqual(source.call_args.args[0], "000688")
         self.assertAlmostEqual(result["index"]["close"], self.index_close.iloc[-1])
 

@@ -7,8 +7,8 @@ of the last fetch. Each index has one source, ``close_source`` in the registry.
 
 Every fetch covers the full history and replaces the whole file, so a file never
 mixes sources. The new series is first compared with the existing file: when it
-is empty, older, lacks sessions, or disagrees on past closes, the old file stays
-and the index is marked stale.
+is empty, older, or differs in past sessions or closes, the old file stays and the
+index is marked stale.
 
 Subcommands:
     fetch   refresh the closes of registered indices
@@ -45,7 +45,7 @@ MAX_DRIFT = 0.0002
 # Yahoo serves float32: without rounding, 10.2 arrives as 10.1999998 and misses a
 # 20% reversal line that the published close touches.
 DECIMALS = 4
-MAX_LOST_SESSIONS = 5
+REPLACE_HINT = "核对新数据无误后可用 --replace 覆盖"
 # The longest holiday closures leave 11-12 days between two sessions.
 MAX_SILENT_DAYS = 12
 
@@ -181,17 +181,27 @@ def rejection(old: pd.Series | None, new: pd.Series) -> str | None:
         return None
     if new.index[-1] < old.index[-1]:
         return f"最新日期倒退（{old.index[-1].date()} → {new.index[-1].date()}）"
+    # Past sessions are settled. One more or one less can move a turning point, and
+    # tolerating a few would let the gaps add up from one refresh to the next.
     lost = old.index.difference(new.index)
-    if len(lost) > MAX_LOST_SESSIONS:
-        return f"缺少旧文件里的 {len(lost)} 个交易日（{lost[0].date()} 至 {lost[-1].date()}）"
+    extra = new.index[new.index < old.index[-1]].difference(old.index)
+    changed = [f"{word} {len(days)} 个（{_date_list(days)}）"
+               for word, days in (("少了", lost), ("多了", extra)) if len(days)]
+    if changed:
+        return f"历史交易日与旧文件不同：{'，'.join(changed)}；{REPLACE_HINT}"
     # The last old close may have been stored before the vendor settled it.
     shared = old.index[:-1].intersection(new.index)
     drift = (new[shared] / old[shared] - 1).abs()
     wrong = drift[drift > MAX_DRIFT]
     if len(wrong):
         return (f"与旧文件有 {len(wrong)} 个交易日的收盘不一致"
-                f"（最大 {wrong.max():.2%}，{wrong.idxmax().date()}）")
+                f"（最大 {wrong.max():.2%}，{wrong.idxmax().date()}）；{REPLACE_HINT}")
     return None
+
+
+def _date_list(days: pd.DatetimeIndex, limit: int = 5) -> str:
+    shown = "、".join(str(day.date()) for day in days[:limit])
+    return shown if len(days) <= limit else f"{shown} 等"
 
 
 # --------------------------------------------------------------------------
@@ -218,7 +228,7 @@ def refresh(entries: Iterable[dict], root: Path | None = None, *,
         status = load_status(root)
         for entry in entries:
             code = entry["code"]
-            raw, reason = _fetch(fetch, entry)
+            raw, reason = download_with_retries(entry, fetch)
             stamp = now or datetime.now(timezone.utc)
             checked = stamp.isoformat(timespec="seconds")
             if reason is None:
@@ -247,7 +257,8 @@ def refresh(entries: Iterable[dict], root: Path | None = None, *,
     return result
 
 
-def _fetch(fetch: Callable[[dict], pd.Series], entry: dict) -> tuple[pd.Series, str | None]:
+def download_with_retries(entry: dict, fetch: Callable[[dict], pd.Series] = download,
+                          ) -> tuple[pd.Series, str | None]:
     """The raw closes, or the reason there are none after every retry."""
     raw, reason = pd.Series(dtype=float), "返回为空"
     for pause in (0, *RETRY_PAUSES):
@@ -262,7 +273,8 @@ def _fetch(fetch: Callable[[dict], pd.Series], entry: dict) -> tuple[pd.Series, 
 
 
 def clean_closes(raw: pd.Series, entry: dict, now: datetime) -> pd.Series:
-    """Keep finished sessions with a usable close, in date order."""
+    """Keep finished weekday sessions with a usable close, in date order."""
+    raw = raw[pd.DatetimeIndex(raw.index).dayofweek < 5]  # no source has real weekend closes
     market = entry["yahoo_symbol"].partition(".")[2]
     return daily_bars.clean_sessions(raw.to_frame("close"), market, now)["close"].round(DECIMALS)
 
@@ -279,9 +291,11 @@ def lag(entry: dict, last: pd.Timestamp, root: Path | None = None,
     except (OSError, ValueError, KeyError):
         members = []
     bars = daily_bars.load_status(root)
-    reached = sorted(bars[s]["last"] for s in members if "last" in bars.get(s, {}))
-    if reached and reached[len(reached) // 2] > str(last.date()):  # at least half got there
-        return f"成分股日线已到 {reached[len(reached) // 2]}"
+    reached = sorted((bars.get(s, {}).get("last", "") for s in members), reverse=True)
+    if reached:
+        newest = reached[(len(members) + 1) // 2 - 1]  # at least half of all members got there
+        if newest > str(last.date()):
+            return f"成分股日线已到 {newest}"
     silent = ((now or datetime.now(timezone.utc)).date() - last.date()).days
     return f"已 {silent} 天没有新收盘" if silent > MAX_SILENT_DAYS else None
 
