@@ -88,6 +88,20 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 - “无成交”提示：文件末尾连续 6 个以上交易日零成交且价格不变，可能是停牌，也可能是 Yahoo 停更（如 `302132.SZ`），需用其他行情源核对。数据仍保留，不影响退出码。
 - 退出码：`0` 全部正常；`1` 有缺失、过期，或最新日期的成分股覆盖率不足 95%；`2` 另一个刷新任务正在写同一目录。`index_valuation.py` 的 `fetch` / `import` 遇到并发写入同样返回 `2`。
 
+## 指数收盘价（共用数据层）
+
+6 个已登记指数的日频收盘价由 `scripts/index_closes.py` 维护，`monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-market-regime` 读同一份 `index-cycle/{CODE}-close.csv`（`date,close`）。
+
+- 刷新：`python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --all`（或 `--code SOX --code 000688`）；`show --all` 只看截止日、来源和过期情况、不联网。
+- 数据源写在 `index-registry.json` 的 `close_source`：SOX / NDX / SPX 用 Yahoo，000688 用中证指数官网，399006 用国证指数官网，HSTECH 用东方财富（恒生指数公司没有可用的全历史接口）。`start` 固定历史起点：SOX 从 1999-01-04 开始，改动会改变历史周期和均值。
+- 每次抓全历史并整份替换。替换前与旧文件逐日比对：返回为空、最新日期倒退、历史交易日多了或少了任何一天，或任一重叠日（旧文件最后一天除外）相差超过 0.02%，都保留旧文件、列出日期并标记过期。周末日期直接剔除，未收盘的当日数据不写入，收盘价保留 4 位小数。
+- 数据源补上以前漏掉的交易日也会被拒绝：核对列出的日期后，用 `fetch --code {CODE} --replace` 覆盖。
+- 换源：改 `close_source` 后正常 `fetch`，比对通过即完成。确认差异合理、需要强制覆盖时，用 `fetch --code {CODE} --replace`。
+- `_status.json` 记录来源、起止日、行数、更新时间和失败原因。
+- “落后”提示：抓取成功，但半数以上成分股的日线已到更新的日期，或超过 12 天没有新收盘。
+- 退出码：`0` 全部正常；`1` 有缺失、过期或落后；`2` 另一个刷新任务正在写同一目录。
+- 东方财富会成段断开连接，脚本最多重试 3 次（间隔 5、10、20 秒）；仍失败时稍后重跑即可。
+
 ## 指数估值序列（共用数据层）
 
 `monitor-index-cycle` 与 `monitor-index-valuation` 的指数级估值序列（TTM P/E、P/B）统一由 `scripts/index_valuation.py` 维护，两个 skill 只读缓存、不各自找源，分位也只用这里的同一个定义。
@@ -102,6 +116,7 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 
 - `scripts/fetch_market_data.py`：主脚本，输出统一 JSON 格式
 - `scripts/daily_bars.py`：成分股日线池（fetch / show）、清单读取、宽度截止日判断
+- `scripts/index_closes.py`：指数收盘价缓存（fetch / show）与各数据源接口
 - `scripts/cache_paths.py`：共享缓存目录规则（`INVESTFLOW_CACHE_DIR`）
 - `scripts/index_valuation.py`：指数估值序列缓存（fetch / import / show）与共用分位定义
 - `references/provider-matrix.md`：路由矩阵与降级策略
