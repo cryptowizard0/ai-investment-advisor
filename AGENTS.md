@@ -46,6 +46,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 │       ├── .cursor-plugin/plugin.json   # Cursor manifest
 │       ├── assets/
 │       └── skills/
+│           ├── monitor-ai-capex/
 │           ├── monitor-ai-infrastructure/
 │           ├── chain-alpha-industry-analysis/
 │           ├── chain-alpha-company-discovery/
@@ -127,6 +128,9 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/replay_regime.py` - weekly point-in-time historical replay script reproducing regime rule stats and independent event counts
 - `plugins/invest-flow/skills/monitor-gpu-rental/scripts/gpu_rental.py` - GPU rental index fetch/cache (`fetch`, `add`, `show`) for Silicon Data and Ornn, plus every trend, ratio, and market-state rule
 - `plugins/invest-flow/skills/monitor-gpu-rental/scripts/render_gpu_rental.py` - validates the agent-written notes JSON (40-character limit, sources, dates) and writes the Markdown report, plain-language HTML page, and snapshot JSON as one matched set
+- `plugins/invest-flow/skills/monitor-ai-capex/assets/indicators.json` - the only place for the eight indicators' weights, risk rulers, freshness limits and sourcing rules
+- `plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py` - three-day gate (`due`), readings draft with automatic GPU rental and ANT share-price values (`draft`), validated append-only history (`record`), and all scoring, zone and change rules (`show`)
+- `plugins/invest-flow/skills/monitor-ai-capex/scripts/render_ai_capex.py` - validates the agent-written notes JSON and writes the Markdown report, plain-language HTML page and snapshot JSON as one matched set; shares page style and note checks with `render_gpu_rental.py`
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
 - `plugins/invest-flow/skills/output-report-index/scripts/serve_reports.py` - UTF-8 local report static server
@@ -168,6 +172,7 @@ python -m unittest \
   plugins/invest-flow/skills/monitor-market-regime/scripts/tests/test_render_regime_html.py \
   plugins/invest-flow/skills/monitor-market-regime/scripts/tests/test_replay_regime.py \
   plugins/invest-flow/skills/monitor-gpu-rental/scripts/tests/test_gpu_rental.py \
+  plugins/invest-flow/skills/monitor-ai-capex/scripts/tests/test_ai_capex.py \
   plugins/invest-flow/skills/chain-alpha-position-plan/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_generate_index.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_serve_reports.py
@@ -226,6 +231,12 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/replay_regime.py
 python plugins/invest-flow/skills/monitor-gpu-rental/scripts/gpu_rental.py fetch
 python plugins/invest-flow/skills/monitor-gpu-rental/scripts/render_gpu_rental.py --notes output/cache/market-data/gpu-rental/notes-2026-12-23.json
 
+# Update the AI capex risk monitor: gate, draft, record, then build the report from agent-written notes
+python plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py due
+python plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py draft
+python plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py record
+python plugins/invest-flow/skills/monitor-ai-capex/scripts/render_ai_capex.py --notes output/cache/market-data/ai-capex/notes-2026-12-24.json
+
 # Generate a Chain Alpha entry-plan report
 python plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py NVDA --company "NVIDIA" --company-type 成长 --pe-file pe_5y.csv --current-price 181.40 --max-loss-streak 0 --ref-pe 35.4 --grade 通过 --drawdown-budget 2
 
@@ -277,6 +288,7 @@ Active packaged skills:
 - `monitor-nhnl-bottom` - Elder-style NH-NL breadth state machine (Sell & Sell Short ch.10; auxiliary breadth read alongside `monitor-index-cycle`) over an index/sector universe: 252-day new-high/new-low counts, universe-size-rescaled capitulation (-0.571) / floor (-0.857) / breadth bull-confirmation (+0.357) ratio thresholds, S1-S4 major-bottom checklist (capitulation spike -> zero recross -> valid bullish divergence -> low-volume retest), breadth-qualified P0-P6+PX state classification with two-sided trigger playbooks, plus index-level Impulse/value-zone/false-breakout reads; ships presets with dated constituent lists for all six registered indices (SOX, NDX, SPX, 000688, 399006, HSTECH) plus offline price-file mode; every run also renders a concise chart-backed HTML dashboard (state badge, KPI tiles, price + breadth-ratio charts with thresholds, trigger cards) that links back to the full Markdown report
 - `monitor-market-regime` - read-only index market-regime synthesis (indices only; rejects ETFs, stocks, unregistered codes, and <20-constituent baskets via `assets/index-registry.json`) layering over `monitor-index-cycle` (primary bull/bear state), `monitor-nhnl-bottom` (auxiliary turning-point prompts parsed via `render_nhnl_html.parse_report`), and the shared 10-year index valuation cache (display only); defines the 27-cell conflict matrix with two-week confirmation, P1 immediate exception, P5 freshness filter, pending P1 reappearance check, in-progress week handling, price-level ladder, no scoring, weekly point-in-time replay script (`scripts/replay_regime.py`), and an offline self-contained HTML dashboard (`scripts/render_regime_html.py`) linking back to the Markdown report and existing sub-reports
 - `monitor-gpu-rental` - weekly GPU rental price (算力) monitor for H100 / H200 / B200 / B300: Silicon Data as the main index cross-checked against Ornn OCPI (7-day means), a `信号打架` state that blocks one-sided calls when the two indices move in opposite directions on 2+ GPUs, leading signals, directional views compared with the previous snapshot, and a concise HTML page for non-expert readers
+- `monitor-ai-capex` - AI capital-expenditure risk monitor every three days: eight indicators in three pillars (融资端 / 算力需求 / 回报端) scored 0-100 on fixed rulers and averaged by weight into one coefficient (zones at 30 / 50 / 70), compared with the previous run, with a zone-crossing alert, a hint when the score sits on a zone line, and a concise HTML page; the two GPU indicators come from the `monitor-gpu-rental` cache
 - `monitor-gold` - gold bubble risk and macro signal analysis
 - `research-reflexivity` - Soros-style reflexivity analysis with quick (5-minute stage check) and deep (full-cycle) modes
 - `research-reportify` - fixed-template structured stock research report with a buy-side-grade decision layer (3-scenario valuation, falsifiable thesis, catalysts, tracking dashboard)
@@ -327,6 +339,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.html`（HTML 速览页，单文件自包含、离线可开，链接回 md 与子报告）
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.json`（快照 JSON，与 HTML 同名成对，供网站发布脚本读取）
   - `output/monitor/monitor-gpu-rental-{YYYY-MM-DD}.md`、`.html`、`.json`（算力监控三件套，同名成组）
+  - `output/monitor/monitor-ai-capex-{YYYY-MM-DD}.md`、`.html`、`.json`（资本开支监控三件套，同名成组）
   - `output/monitor/monitor-gold-{analysis-type}-{date}.md`
   - `output/monitor/monitor-us-market-{YYYY-MM-DD}.md`
 - Report index: `output/index.md` and `output/index.html`
@@ -379,6 +392,7 @@ Reference cache:
 - `output/cache/market-data/index-cycle/` - fixed cycle cache (`{CODE}-close.csv`, `{CODE}-cycles.json`, `_status.json` with the source of each close file)
 - `output/cache/market-data/nhnl/` - fixed NH-NL breadth cache (`nhnl_daily_{CODE}.csv`)
 - `output/cache/market-data/gpu-rental/` - GPU rental index readings (`series.csv`, grows with each fetch) and weekly notes
+- `output/cache/market-data/ai-capex/` - AI capex indicator history (`readings.json`, append-only) plus the drafts and notes of each run
 - `output/cache/market-data/index-valuation/` - shared index valuation series (`{CODE}-pe.csv`, `{CODE}-pb.csv`, `{CODE}.meta.json`)
 
 ## Dependencies

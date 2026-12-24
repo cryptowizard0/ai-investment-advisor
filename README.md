@@ -16,7 +16,7 @@ At a glance, the skills fall into three user-facing categories, grouped by purpo
 
 See [Skills By Category](#skills-by-category) for the full list, including the infrastructure layer.
 
-The canonical plugin package lives in `plugins/invest-flow/`. All 23 packaged skills live in `plugins/invest-flow/skills/` as a single source of truth shared across every agent platform.
+The canonical plugin package lives in `plugins/invest-flow/`. All 24 packaged skills live in `plugins/invest-flow/skills/` as a single source of truth shared across every agent platform.
 
 ## Quick Start
 
@@ -30,10 +30,10 @@ The canonical plugin package lives in `plugins/invest-flow/`. All 23 packaged sk
 | **Codex** | Native Marketplace (`codex plugin`) | `.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json` |
 | **Cursor** | Native Marketplace or `skills.sh` | `.cursor-plugin/marketplace.json` + `.cursor-plugin/plugin.json` |
 | **GitHub Copilot (VS Code / CLI)** | Native Marketplace or `skills.sh` | `.github/plugin/marketplace.json` + `plugins/invest-flow/plugin.json` (Agent Plugins 1.0) |
-| **Antigravity (Orca)** | Zero-config in cloned repo, or `skills.sh` | `.agents/skills.json` (auto-discovers all 23 skills on open) |
-| **OpenCode** | Zero-config in cloned repo, or `skills.sh` | `opencode.json` (`skills.paths`, auto-discovers all 23 skills on open) |
+| **Antigravity (Orca)** | Zero-config in cloned repo, or `skills.sh` | `.agents/skills.json` (auto-discovers all 24 skills on open) |
+| **OpenCode** | Zero-config in cloned repo, or `skills.sh` | `opencode.json` (`skills.paths`, auto-discovers all 24 skills on open) |
 | **Gemini CLI** | Native `gemini skills install --path` or `skills.sh` | Subpath install from `plugins/invest-flow/skills` |
-| **Windsurf / Cline / Roo Code / Goose / Amp / Zed / Devin / Pi** | `skills.sh` (`npx -y skills@latest`) | Auto-discovers all 23 skills under `plugins/invest-flow/skills/` |
+| **Windsurf / Cline / Roo Code / Goose / Amp / Zed / Devin / Pi** | `skills.sh` (`npx -y skills@latest`) | Auto-discovers all 24 skills under `plugins/invest-flow/skills/` |
 
 ### Option 1: Native CLI Commands (Recommended — Managed Marketplace)
 
@@ -81,7 +81,7 @@ Reload Codex if already open. On older Codex CLI builds without `codex plugin ma
 <details>
 <summary><strong>Cursor</strong></summary>
 
-This repository ships native Cursor plugin manifests (`.cursor-plugin/marketplace.json` and `plugins/invest-flow/.cursor-plugin/plugin.json`). You can register `cryptowizard0/ai-investment-advisor` as a Cursor plugin marketplace source, or install all 23 skills directly via `skills.sh`:
+This repository ships native Cursor plugin manifests (`.cursor-plugin/marketplace.json` and `plugins/invest-flow/.cursor-plugin/plugin.json`). You can register `cryptowizard0/ai-investment-advisor` as a Cursor plugin marketplace source, or install all 24 skills directly via `skills.sh`:
 
 ```bash
 npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
@@ -110,7 +110,7 @@ This repository ships `.github/plugin/marketplace.json` and the Agent Plugins 1.
 <details>
 <summary><strong>Antigravity (Orca) &amp; OpenCode (Zero-Config in Cloned Repo)</strong></summary>
 
-Clone and open this repository directly — both clients auto-discover all 23 skills under `plugins/invest-flow/skills/` with zero extra setup, and `git pull` updates them automatically:
+Clone and open this repository directly — both clients auto-discover all 24 skills under `plugins/invest-flow/skills/` with zero extra setup, and `git pull` updates them automatically:
 
 - **Antigravity (Orca)**: configured via `.agents/skills.json`.
 - **OpenCode**: configured via `opencode.json` (`skills.paths`). Restart OpenCode if already running, or verify with `opencode --pure debug skill`.
@@ -144,7 +144,7 @@ npx -y skills@latest add cryptowizard0/ai-investment-advisor -a gemini-cli
 <details>
 <summary><strong>Other Agents via <code>skills.sh</code> (Windsurf, Cline, Roo Code, Goose, Amp, Zed, Devin, Pi, etc.)</strong></summary>
 
-`npx skills@latest` automatically discovers all 23 skills under `plugins/invest-flow/skills/`:
+`npx skills@latest` automatically discovers all 24 skills under `plugins/invest-flow/skills/`:
 
 ```bash
 # Interactive agent selection
@@ -309,6 +309,7 @@ Recurring reads and index checks that work well as scheduled tasks or event-trig
 | `monitor-nhnl-bottom` | Weekly light check | Sharp drawdowns, capitulation-like sessions, or "is this the bottom?" questions | Elder-style 252-day NH-NL breadth state machine (auxiliary breadth read alongside `monitor-index-cycle`: breadth capitulation, bullish divergence, breadth confirmation) with universe-rescaled thresholds, presets for all six registered indices, and two-sided trigger playbooks; ships a chart-backed HTML dashboard linking to the full report. |
 | `monitor-market-regime` | After cycle or weekly breadth updates | State change, conflict review, or multi-index comparison | Read-only index-only synthesis across `monitor-index-cycle` (bull/bear state), `monitor-nhnl-bottom` (turning-point prompts), and the shared 10-year index valuation cache (display only); ships registry scope validation, 27-cell conflict rules, price-level ladder, weekly replay script, and an offline chart-backed HTML dashboard linking back to the Markdown and sub-reports. |
 | `monitor-gpu-rental` | Weekly | Sharp GPU rent moves, major neocloud or hyperscaler earnings | GPU rental price monitor for H100 / H200 / B200 / B300: cross-checks two public daily indices (Silicon Data, Ornn), refuses a one-sided call when they disagree, tracks leading signals, and ships a plain-language HTML page plus a snapshot `.json`. |
+| `monitor-ai-capex` | Every three days | Hyperscaler earnings, large AI bond deals, sharp moves in Oracle credit | AI capital-expenditure risk monitor: eight indicators in three pillars (financing, compute demand, payback) scored 0-100 and averaged into one coefficient with 30/50/70 zones, change versus the previous run, and zone-crossing alerts; reuses the `monitor-gpu-rental` cache and ships a plain-language HTML page plus a snapshot `.json`. |
 | `monitor-gold` | Weekly | FOMC, CPI, real-rate, geopolitical, or abnormal-price events | Gold trend, bubble-risk, and macro-driver analysis. |
 | `monitor-chain-alpha-delivery` | After quarterly earnings | Material order, capacity, customer, guidance, or competitive-structure changes | Revenue/profit-delivery tracking that feeds grade changes back into Chain Alpha and can retrigger `chain-alpha-position-plan`. |
 
@@ -333,6 +334,7 @@ Use invest-flow:monitor-index-cycle to update the SOX bull and bear market cycle
 Use invest-flow:monitor-nhnl-bottom to read the SOX breadth state machine.
 Use invest-flow:monitor-market-regime to run an index health check for SOX and NDX.
 Use invest-flow:monitor-gpu-rental to update this week's GPU rental report.
+Use invest-flow:monitor-ai-capex to update the AI capex risk report.
 Use invest-flow:chain-alpha-position-plan to create NVDA's entry decision, position cap, entry range, and staged buying plan.
 Use invest-flow:research-earnings to analyze NVIDIA's latest earnings.
 Use invest-flow:output-report-index to update the output report index.
@@ -370,13 +372,13 @@ Generated reports and cache files are written under `output/`:
 | Research series | `output/research/` |
 | Monitor series | `output/monitor/` |
 | Report index | `output/index.md`, `output/index.html` |
-| Market data cache | `output/cache/market-data/` (including `daily-bars/`, `index-cycle/`, `nhnl/`, `index-valuation/`, `gpu-rental/`); set `INVESTFLOW_CACHE_DIR` to share the index caches between worktrees |
+| Market data cache | `output/cache/market-data/` (including `daily-bars/`, `index-cycle/`, `nhnl/`, `index-valuation/`, `gpu-rental/`, `ai-capex/`); set `INVESTFLOW_CACHE_DIR` to share the index caches between worktrees |
 
 The output root is limited to these three topic directories, `cache/`, and the two root index files.
 
 Within each series folder, report files are distinguished by skill prefixes (e.g. `chain-alpha-industry-analysis-...`, `research-fundamentals-...`, `monitor-us-market-...`, etc.). Normal duplicate handling still applies using `(1)`, `(2)` suffixes.
 
-Report generators avoid overwriting and append numbered suffixes such as `(1)` and `(2)` when a dated report filename already exists; all four index monitor skills (`monitor-index-cycle`, `monitor-nhnl-bottom`, `monitor-index-valuation`, `monitor-market-regime`) follow the unified `{CODE}-{YYYY-MM-DD}` naming convention. `monitor-index-cycle`, `monitor-nhnl-bottom`, and `monitor-market-regime` also output companion offline chart-backed HTML dashboards under `output/monitor/` that link back to their Markdown reports; each `monitor-market-regime` page also gets a same-stem snapshot `.json` for downstream publishing. `monitor-gpu-rental` writes the same Markdown / HTML / `.json` trio without a code in the name (`monitor-gpu-rental-{YYYY-MM-DD}`).
+Report generators avoid overwriting and append numbered suffixes such as `(1)` and `(2)` when a dated report filename already exists; all four index monitor skills (`monitor-index-cycle`, `monitor-nhnl-bottom`, `monitor-index-valuation`, `monitor-market-regime`) follow the unified `{CODE}-{YYYY-MM-DD}` naming convention. `monitor-index-cycle`, `monitor-nhnl-bottom`, and `monitor-market-regime` also output companion offline chart-backed HTML dashboards under `output/monitor/` that link back to their Markdown reports; each `monitor-market-regime` page also gets a same-stem snapshot `.json` for downstream publishing. `monitor-gpu-rental` writes the same Markdown / HTML / `.json` trio without a code in the name (`monitor-gpu-rental-{YYYY-MM-DD}`), and so does `monitor-ai-capex`.
 
 The generated HTML reader remains available as a legacy fallback through the UTF-8 report server:
 

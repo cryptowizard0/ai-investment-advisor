@@ -16,7 +16,7 @@ InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investm
 
 完整清单（含基础设施层）见 [技能分类](#技能分类)。
 
-标准插件包位于 `plugins/invest-flow/`。全部 23 个打包技能统一维护在 `plugins/invest-flow/skills/`，所有平台共享同一份技能源码。
+标准插件包位于 `plugins/invest-flow/`。全部 24 个打包技能统一维护在 `plugins/invest-flow/skills/`，所有平台共享同一份技能源码。
 
 ## 快速上手
 
@@ -30,10 +30,10 @@ InvestFlow 是一个通过 GitHub 远程 Marketplace（`cryptowizard0/ai-investm
 | **Codex** | 原生插件市场（`codex plugin`） | `.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json` |
 | **Cursor** | 原生插件市场 或 `skills.sh` | `.cursor-plugin/marketplace.json` + `.cursor-plugin/plugin.json` |
 | **GitHub Copilot（VS Code / CLI）** | 原生插件市场 或 `skills.sh` | `.github/plugin/marketplace.json` + `plugins/invest-flow/plugin.json`（Agent Plugins 1.0） |
-| **Antigravity（Orca）** | Clone 仓库打开即自动发现，或 `skills.sh` | `.agents/skills.json`（自动发现全部 23 个技能） |
-| **OpenCode** | Clone 仓库打开即自动发现，或 `skills.sh` | `opencode.json`（`skills.paths`，自动发现全部 23 个技能） |
+| **Antigravity（Orca）** | Clone 仓库打开即自动发现，或 `skills.sh` | `.agents/skills.json`（自动发现全部 24 个技能） |
+| **OpenCode** | Clone 仓库打开即自动发现，或 `skills.sh` | `opencode.json`（`skills.paths`，自动发现全部 24 个技能） |
 | **Gemini CLI** | 原生 `gemini skills install --path` 或 `skills.sh` | 按子路径安装 `plugins/invest-flow/skills` |
-| **Windsurf / Cline / Roo Code / Goose / Amp / Zed / Devin / Pi 等** | `skills.sh`（`npx -y skills@latest`） | 自动发现 `plugins/invest-flow/skills/` 全部 23 个技能 |
+| **Windsurf / Cline / Roo Code / Goose / Amp / Zed / Devin / Pi 等** | `skills.sh`（`npx -y skills@latest`） | 自动发现 `plugins/invest-flow/skills/` 全部 24 个技能 |
 
 ### 方式一：直接运行原生命令（推荐，托管插件市场）
 
@@ -110,7 +110,7 @@ npx -y skills@latest add cryptowizard0/ai-investment-advisor -a cursor
 <details>
 <summary><strong>Antigravity（Orca）与 OpenCode（Clone 仓库零配置自动发现）</strong></summary>
 
-直接 `git clone` 并在客户端中打开本仓库，即可自动发现 `plugins/invest-flow/skills/` 下的全部 23 个技能，后续 `git pull` 即自动更新：
+直接 `git clone` 并在客户端中打开本仓库，即可自动发现 `plugins/invest-flow/skills/` 下的全部 24 个技能，后续 `git pull` 即自动更新：
 
 - **Antigravity（Orca）**：通过 `.agents/skills.json` 自动声明技能目录。
 - **OpenCode**：通过根目录 `opencode.json`（`skills.paths`）自动声明技能目录（若 OpenCode 已打开需重启生效，可用 `opencode --pure debug skill` 验证）。
@@ -144,7 +144,7 @@ npx -y skills@latest add cryptowizard0/ai-investment-advisor -a gemini-cli
 <details>
 <summary><strong>其他通用 Agent（via <code>skills.sh</code>：Windsurf、Cline、Roo Code、Goose、Amp、Zed、Devin、Pi 等）</strong></summary>
 
-`npx skills@latest` 会自动发现 `plugins/invest-flow/skills/` 下的全部 23 个技能，无需额外路径参数：
+`npx skills@latest` 会自动发现 `plugins/invest-flow/skills/` 下的全部 24 个技能，无需额外路径参数：
 
 ```bash
 # 交互选择目标 Agent
@@ -310,6 +310,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 | `monitor-nhnl-bottom` | 每周轻量检查 | 急跌、放量恐慌或判断顶底拐点时 | 252 日 NH-NL 宽度状态机（辅助 `monitor-index-cycle` 观察顶部掉队预警与底部拐点），内置 6 个已登记指数预设，每次同步输出 HTML 速览页。 |
 | `monitor-market-regime` | 周期或周宽度更新后 | 状态变化、冲突复核或多指数对照 | 仅适用于指数的只读周期判断汇总：串联 `monitor-index-cycle`（定牛熊）、`monitor-nhnl-bottom`（提示拐点）与 10 年估值缓存（仅展示），内置指数登记表、27 种冲突规则、关键价位梯子、历史回放脚本，并同步输出离线单文件 HTML 速览页（链接回 md 与子报告）。 |
 | `monitor-gpu-rental` | 每周 | 租金大幅波动、重要新云或云厂商财报后 | 算力监控：跟踪 H100 / H200 / B200 / B300 租金，用两家公开指数（Silicon Data、Ornn）互相核对，方向相反时不下单边结论；附领先指标与改判条件，同步输出简洁易懂的 HTML 网页与快照 `.json`。 |
+| `monitor-ai-capex` | 每三天 | 云厂商财报、大额 AI 债券发行、甲骨文信用大幅波动 | 资本开支监控：融资端、算力需求、回报端三个支柱共八个指标，各打 0–100 风险分后加权成一个综合系数，以 30/50/70 分区，对比上一次并提示跨区间；复用 `monitor-gpu-rental` 的租金缓存，同步输出简洁易懂的 HTML 网页与快照 `.json`。 |
 | `monitor-gold` | 每周 | FOMC、CPI、实际利率、地缘政治或异常价格事件 | 分析黄金趋势、泡沫风险和宏观驱动。 |
 | `monitor-chain-alpha-delivery` | 每次季度财报后 | 重大订单、产能、客户、指引或竞争结构变化 | 跟踪营收/利润兑现，回灌 Chain Alpha 档位，并可重新触发 `chain-alpha-position-plan`。 |
 
@@ -334,6 +335,7 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 使用 invest-flow:monitor-nhnl-bottom 查看 SOX 宽度状态机
 使用 invest-flow:monitor-market-regime 给 SOX 和 NDX 做周期判断
 使用 invest-flow:monitor-gpu-rental 更新本周算力监控
+使用 invest-flow:monitor-ai-capex 更新 AI 资本开支风险监控
 使用 invest-flow:chain-alpha-position-plan 为 NVDA 制定入场决策、仓位上限、买入区间与分批计划
 使用 invest-flow:research-earnings 解读 NVIDIA 最新财报
 使用 invest-flow:output-report-index 更新 output 报告索引
@@ -371,13 +373,13 @@ InvestFlow 的技能按用途分成三大用户类：Chain Alpha、Research 和 
 | Research 系列 | `output/research/` |
 | Monitor 系列 | `output/monitor/` |
 | 报告索引 | `output/index.md`、`output/index.html` |
-| 市场数据缓存 | `output/cache/market-data/`（含 `daily-bars/`、`index-cycle/`、`nhnl/`、`index-valuation/`、`gpu-rental/`）；设置 `INVESTFLOW_CACHE_DIR` 可让多个 worktree 共用指数缓存 |
+| 市场数据缓存 | `output/cache/market-data/`（含 `daily-bars/`、`index-cycle/`、`nhnl/`、`index-valuation/`、`gpu-rental/`、`ai-capex/`）；设置 `INVESTFLOW_CACHE_DIR` 可让多个 worktree 共用指数缓存 |
 
 输出根目录仅保留以上三个主题目录、`cache/` 和两个根级索引文件。
 
 同一个系列目录下用 skill 前缀区分文件名，例如：`chain-alpha-industry-analysis-...`、`research-fundamentals-...`、`monitor-us-market-...` 等；若同名文件重复，仍使用 `(1)`、`(2)` 后缀分流。
 
-报告生成类技能默认不覆盖已有文件，在同名文件已存在时追加 `(1)`、`(2)` 等后缀；四个大盘监控技能（`monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-index-valuation`、`monitor-market-regime`）统一采用 `{CODE}-{YYYY-MM-DD}` 命名。其中 `monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-market-regime` 还会在 `output/monitor/` 下同步输出配套的离线图表 HTML 速览页，并链接回对应 Markdown 报告；`monitor-market-regime` 的每个页面还会写出同名快照 `.json`，供下游发布使用。`monitor-gpu-rental` 同样输出 Markdown、HTML、`.json` 三件套，文件名不带代码（`monitor-gpu-rental-{YYYY-MM-DD}`）。
+报告生成类技能默认不覆盖已有文件，在同名文件已存在时追加 `(1)`、`(2)` 等后缀；四个大盘监控技能（`monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-index-valuation`、`monitor-market-regime`）统一采用 `{CODE}-{YYYY-MM-DD}` 命名。其中 `monitor-index-cycle`、`monitor-nhnl-bottom`、`monitor-market-regime` 还会在 `output/monitor/` 下同步输出配套的离线图表 HTML 速览页，并链接回对应 Markdown 报告；`monitor-market-regime` 的每个页面还会写出同名快照 `.json`，供下游发布使用。`monitor-gpu-rental` 同样输出 Markdown、HTML、`.json` 三件套，文件名不带代码（`monitor-gpu-rental-{YYYY-MM-DD}`），`monitor-ai-capex` 同理。
 
 旧版静态 HTML 索引阅读器仍可作为兜底方式，通过自带的 UTF-8 服务器预览：
 

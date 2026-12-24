@@ -1,0 +1,50 @@
+[
+  {
+    "id": "orcl_cds", "name": "甲骨文违约保险价格", "pillar": "融资端", "weight": 20,
+    "risk_low": 100, "risk_high": 400, "unit": "bp", "digits": 0, "max_age_days": 14,
+    "desc": "给甲骨文五年期债务买保险，一年要付多少。它借钱建算力最激进，市场最先在这里表态。",
+    "how": "甲骨文 5 年期 CDS，单位 bp。用最近一个写明日期的报价，优先转述 Markit、Bloomberg、ICE 的报道；没有日期或只有单一转述的数字不用，写进 missing。"
+  },
+  {
+    "id": "bond_cover", "name": "大厂发债认购倍数", "pillar": "融资端", "weight": 15,
+    "risk_low": 5, "risk_high": 2, "unit": "倍", "digits": 1, "max_age_days": 90,
+    "desc": "投资者想买的金额是发行额的几倍。倍数越低，借钱越难。",
+    "how": "微软、谷歌、亚马逊、Meta、甲骨文最近一笔 50 亿美元以上的美元公募债：峰值认购额 ÷ 发行额。asof 用定价日。欧元等其他币种和可转债不算，只写进 note。"
+  },
+  {
+    "id": "orcl_new_issue", "name": "甲骨文新债利差", "pillar": "融资端", "weight": 10,
+    "risk_low": 100, "risk_high": 350, "unit": "bp", "digits": 0, "max_age_days": 150,
+    "desc": "甲骨文新发债券比同期限美国国债多付多少利息。",
+    "how": "甲骨文最近一次美元公募债里 7 年期那一档的发行利差，单位 bp，取自 SEC 的定价文件（FWP）；没有 7 年期时用最接近的期限并在 source 写明。asof 用定价日。"
+  },
+  {
+    "id": "gpu_rent_1m", "name": "GPU 租金四周涨跌", "pillar": "算力需求", "weight": 15,
+    "risk_low": 5, "risk_high": -10, "unit": "%", "digits": 1, "signed": true, "max_age_days": 7,
+    "desc": "四种主流 AI 显卡的租金，四周平均涨跌。租金跌说明算力开始过剩。",
+    "how": "脚本自动计算：monitor-gpu-rental 主指数各卡四周涨跌的简单平均。先运行 gpu_rental.py fetch。"
+  },
+  {
+    "id": "gpu_breadth", "name": "GPU 租金上涨占比", "pillar": "算力需求", "weight": 10,
+    "risk_low": 75, "risk_high": 25, "unit": "%", "digits": 0, "max_age_days": 7,
+    "desc": "两家指数、四种显卡共 8 个读数里，四周在涨的占多少。",
+    "how": "脚本自动计算：Silicon Data 与 Ornn 的各卡四周涨跌中，涨 3% 以上的占比。两家指数打架时会落在 50% 附近。"
+  },
+  {
+    "id": "capex_stance", "name": "四大云厂商开支表态", "pillar": "回报端", "weight": 15,
+    "risk_low": 3, "risk_high": -3, "unit": "分", "digits": 0, "signed": true, "max_age_days": 110,
+    "desc": "微软、谷歌、亚马逊、Meta 各自上调计 +1、不变计 0、下调计 −1，加总。",
+    "how": "比较四家最新一次给出的全年资本开支指引与上一次：中点或任一端上移 +1，不变 0，下移 −1，加总（−4 到 +4）。只看数字方向，会计口径或交付延迟造成的变化照样计分，但要在 note 写明原因。asof 用最晚一家的公布日。"
+  },
+  {
+    "id": "search_yoy", "name": "谷歌搜索收入同比", "pillar": "回报端", "weight": 10,
+    "risk_low": 15, "risk_high": 5, "unit": "%", "digits": 0, "max_age_days": 110,
+    "desc": "谷歌最赚钱的业务增长多快。它既是开支的钱袋子，也是 AI 会不会抢走生意的试纸。",
+    "how": "Alphabet 最新季报 Google Search & other 收入同比，取自 SEC 8-K 附件 99.1。asof 用公布日。"
+  },
+  {
+    "id": "anth_ipo_disc", "name": "Anthropic 较发行价折价", "pillar": "回报端", "weight": 5,
+    "risk_low": -40, "risk_high": 20, "unit": "%", "digits": 0, "max_age_days": 7,
+    "desc": "上市 AI 公司的股价比发行价低多少，负数表示高于发行价。跌破发行价，后来者融资就难了。",
+    "how": "脚本自动计算：(83 − ANT 收盘价) ÷ 83。83 美元是 2026-11-18 的发行价，收盘价取自 Yahoo Finance。拆股后要改基准价。"
+  }
+]

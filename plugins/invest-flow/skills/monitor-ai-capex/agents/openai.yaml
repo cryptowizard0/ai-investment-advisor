@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI Capex Risk Monitor"
+  short_description: "Eight-indicator AI capex risk score every three days, with a plain-language HTML page"
+  default_prompt: "Use $monitor-ai-capex to update the AI capex risk report."
