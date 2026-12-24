@@ -161,9 +161,23 @@ class CutoffTests(PoolTestCase):
         self.assertEqual(str(db.coverage_cutoff(pool).date()), "2026-12-22")
 
     def test_suspended_members_do_not_hold_the_cutoff_back(self) -> None:
-        halted = bars().iloc[:-10]
-        pool = self.pool(T0=halted, T1=halted, T2=halted)
+        pool = self.pool(T0=bars().iloc[:-10])
         self.assertEqual(str(db.coverage_cutoff(pool).date()), "2026-12-22")
+
+    def test_many_lagging_members_are_missing_data_not_suspensions(self) -> None:
+        for sessions in (5, 6, 20):
+            with self.subTest(sessions=sessions):
+                self.setUp()
+                late = bars().iloc[:-sessions]
+                pool = self.pool(**{name: late for name in self.NAMES[:7]})
+                self.assertEqual(db.coverage_cutoff(pool), late.index[-1])
+
+    def test_late_start_still_expects_members_with_failed_fetches(self) -> None:
+        self.refresh({name: bars(end="2026-06-30") for name in self.NAMES})
+        self.refresh({name: None if name in {"T0", "T1"} else bars(periods=200)
+                      for name in self.NAMES})
+        pool = db.load_closes(self.NAMES, self.root, start="2026-11-02")
+        self.assertIsNone(db.coverage_cutoff(pool))  # 18/20 all along
 
     def test_failed_fetches_do_hold_the_cutoff_back(self) -> None:
         self.refresh({name: bars(end="2026-12-08") for name in self.NAMES})
@@ -252,6 +266,21 @@ class CliTests(PoolTestCase):
         self.assertIn("过期 NVDA", text)
         self.assertEqual(json.loads((cache_paths.daily_bars_dir(self.root) / db.STATUS_NAME)
                                     .read_text(encoding="utf-8"))["NVDA"]["status"], "stale")
+
+    def test_lagging_data_is_an_unhealthy_exit(self) -> None:
+        members = db.constituents(next(e for e in db.load_registry() if e["code"] == "SOX"))
+        late = {s: bars().iloc[:-6] if n < 10 else bars() for n, s in enumerate(members)}
+        db.refresh(members, self.root, now=NOW, download=lambda wanted, start: {
+            s: late[s] for s in wanted})
+        code, text = self.run_cli("show", "--code", "SOX")
+        self.assertEqual(code, 1)
+        self.assertIn("覆盖率不足", text)
+        self.assertIn(f"滞后 {members[0]}", text)
+
+    def test_unreadable_constituent_list_is_a_clear_error(self) -> None:
+        with mock.patch.object(db, "SKILLS_ROOT", self.root):
+            with self.assertRaisesRegex(SystemExit, "sox-constituents.txt"):
+                self.run_cli("show", "--code", "SOX")
 
     def test_locked_cache_exits_with_error(self) -> None:
         with db.refresh_lock(self.root):

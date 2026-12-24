@@ -156,5 +156,19 @@ class StockCheckTests(unittest.TestCase):
                          frequency="周度", url=None)
 
 
+class SharedWriteTests(unittest.TestCase):
+    def test_import_is_refused_while_another_refresh_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, source = Path(tmp) / "cache", Path(tmp) / "pe.csv"
+            source.write_text("date,pe\n2026-01-02,20\n", encoding="utf-8")
+            argv = ["import", "--code", "SOX", "--metric", "pe", "--file", str(source),
+                    "--source", "s", "--caliber", "c", "--cache-dir", str(cache)]
+            with iv.cache_paths.refresh_lock(cache):
+                self.assertEqual(iv.main(argv), 2)
+            self.assertFalse((cache / "SOX-pe.csv").exists())
+            self.assertEqual(iv.main(argv), 0)
+            self.assertEqual([p.name for p in cache.glob(".*.tmp")], [])
+
+
 if __name__ == "__main__":
     unittest.main()

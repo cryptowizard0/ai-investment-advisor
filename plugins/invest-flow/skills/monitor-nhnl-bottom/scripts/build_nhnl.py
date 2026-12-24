@@ -38,11 +38,28 @@ DEEP_WEEK = -0.35            # ~Elder -2500: minimum depth for a divergence anch
 
 # Registered indices and their dated constituent lists; applying current members
 # to history carries survivorship bias.
-PRESETS = {
-    entry["code"].lower(): {"tickers": daily_bars.constituents(entry),
-                            "index": entry["yahoo_symbol"], "label": entry["code"]}
-    for entry in daily_bars.load_registry()
-}
+def load_presets() -> tuple[dict[str, dict], dict[str, str]]:
+    """Presets by name, plus the reason for each one that cannot be read.
+
+    A broken list must not stop custom universes or the other indices, so
+    nothing is raised here; ``load_universe`` reports the reason when asked.
+    """
+    presets, errors = {}, {}
+    try:
+        registry = daily_bars.load_registry()
+    except (OSError, ValueError, KeyError) as exc:
+        return {}, {"registry": f"无法读取指数登记表：{exc}"}
+    for entry in registry:
+        name = entry["code"].lower()
+        try:
+            presets[name] = {"tickers": daily_bars.constituents(entry),
+                             "index": entry["yahoo_symbol"], "label": entry["code"]}
+        except (OSError, ValueError, KeyError) as exc:
+            errors[name] = f"无法读取 {entry['code']} 的成分清单：{exc}"
+    return presets, errors
+
+
+PRESETS, PRESET_ERRORS = load_presets()
 
 STATE_LABELS = {
     "P0": "宽度转熊预警（新高枯竭且新低潮已启动）",
@@ -239,6 +256,11 @@ def classify(breadth: pd.DataFrame, index_close: pd.Series | None) -> dict:
 
 def load_universe(args: argparse.Namespace) -> tuple[list[str], str | None, str]:
     if args.preset:
+        if args.preset not in PRESETS:
+            reason = PRESET_ERRORS.get(args.preset) or PRESET_ERRORS.get("registry")
+            raise SystemExit(f"error: {reason}" if reason else
+                             f"error: unknown preset {args.preset!r}; "
+                             f"choose from {', '.join(sorted(PRESETS))}")
         preset = PRESETS[args.preset]
         label = (args.label or preset["label"]).strip().upper()
         return preset["tickers"], preset["index"], label
@@ -264,7 +286,7 @@ def load_cached_prices(args: argparse.Namespace,
     if cutoff is None:
         raise SystemExit(
             f"error: {cache_paths.daily_bars_dir()} 中 {code} 的成分股日线覆盖率从未达到 "
-            f"{args.min_coverage:.0%}（缺 {len(pool.missing)}/{len(tickers)} 只）；"
+            f"{args.min_coverage:.0%}（共 {len(tickers)} 只，缺文件 {len(pool.missing)}，过期 {len(pool.stale)}）；"
             f"请先运行 {fetch_hint}，或改用 --online / --prices-file")
 
     index_path = Path(args.index_file) if args.index_file else cache_paths.index_close_path(code)
@@ -272,7 +294,10 @@ def load_cached_prices(args: argparse.Namespace,
         raise SystemExit(
             f"error: 缺少指数收盘 {index_path}；底背离判定需要它，"
             "请先按 monitor-index-cycle 第 2 步写入，或改用 --index-file / --online")
-    index_close = read_index_close(index_path)
+    index_all = read_index_close(index_path).dropna().sort_index().loc[:args.as_of]
+    index_close = index_all.loc[:cutoff]
+    if index_close.empty:
+        raise SystemExit(f"error: {index_path} 在宽度截止日 {cutoff.date()} 之前没有收盘价")
 
     notes = []
     dropped = pool.closes.index[pool.closes.index > cutoff]
@@ -283,7 +308,14 @@ def load_cached_prices(args: argparse.Namespace,
         notes.append(f"日线池缺 {len(pool.missing)} 只：{'、'.join(pool.missing)}；补抓：{fetch_hint}")
     if pool.stale:
         notes.append(f"上次抓取失败、沿用旧数据 {len(pool.stale)} 只：{'、'.join(pool.stale)}")
-    closes = pool.closes.loc[:cutoff]
+    share = daily_bars.coverage(pool).loc[:cutoff]
+    stray = share.index[share < daily_bars.STRAY_COVERAGE]
+    if len(stray):
+        # One such row would make every absent member ineligible for a whole lookback.
+        notes.append(f"已剔除 {len(stray)} 个异常日期（有数据的成分股不足 "
+                     f"{daily_bars.STRAY_COVERAGE:.0%}）：{_date_list(stray)}")
+    closes = pool.closes.loc[:cutoff].drop(index=stray)
+    notes += gap_notes(closes, daily_bars.listed_table(pool).loc[closes.index], args.lookback)
     halted = [s for s in tickers if s not in pool.missing and s not in pool.stale
               and pd.isna(closes[s].iloc[-1]) and closes[s].notna().any()]
     if halted:
@@ -291,11 +323,39 @@ def load_cached_prices(args: argparse.Namespace,
     if pool.frozen:
         listed = "、".join(f"{s}（{since} 之后）" for s, since in pool.frozen.items())
         notes.append(f"连续无成交且价格未变（停牌或 Yahoo 停更，请核对）{len(pool.frozen)} 只：{listed}")
-    index_last = index_close.dropna().loc[:args.as_of].index[-1:]
-    if not len(index_last) or index_last[0] != cutoff:
-        shown = index_last[0].date() if len(index_last) else "无"
-        notes.append(f"指数收盘截至 {shown}，与宽度截止日 {cutoff.date()} 不一致")
+    if index_all.index[-1] > cutoff:
+        notes.append(f"指数收盘已到 {index_all.index[-1].date()}，按宽度截止日 {cutoff.date()} 截断")
+    if index_close.index[-1] < cutoff:
+        notes.append(f"指数收盘只到 {index_close.index[-1].date()}，早于宽度截止日 {cutoff.date()}")
     return closes, index_close, notes
+
+
+def _date_list(dates: pd.DatetimeIndex, limit: int = 5) -> str:
+    shown = "、".join(str(d.date()) for d in dates[-limit:])
+    return shown if len(dates) <= limit else f"{shown} 等"
+
+
+def gap_notes(closes: pd.DataFrame, listed: pd.DataFrame, lookback: int) -> list[str]:
+    """Members with enough history that a missing close still makes ineligible.
+
+    One gap excludes a member for the next ``lookback`` sessions, so the sample
+    can shrink long after the gap, and without any sign on the cutoff date.
+    """
+    has_close = closes.notna()
+    unbroken = has_close.rolling(lookback).sum().shift(1) == lookback
+    seasoned = listed.shift(lookback, fill_value=False)
+    lost = seasoned & has_close & ~unbroken
+    notes = []
+    now = list(closes.columns[lost.iloc[-1]])
+    if now:
+        notes.append(f"截止日有 {len(now)} 只因近 {lookback} 个交易日中间缺数据而不可判："
+                     f"{'、'.join(now)}")
+    count = lost.sum(axis=1)
+    past = count[count > (1 - daily_bars.MIN_COVERAGE) * seasoned.sum(axis=1)].iloc[:-1]
+    if len(past):
+        notes.append(f"历史上有 {len(past)} 个交易日因中间缺数据明显减少可判家数（最多 "
+                     f"{past.max()} 只，{past.index[0].date()} 至 {past.index[-1].date()}）")
+    return notes
 
 
 def read_index_close(path: str | Path) -> pd.Series:
@@ -384,8 +444,8 @@ def render_markdown(result: dict) -> str:
 
 def run(argv: list[str] | None = None) -> str:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--preset", type=str.lower, choices=sorted(PRESETS),
-                        help="registered index; reads the shared caches by default")
+    parser.add_argument("--preset", type=str.lower, metavar="CODE",
+                        help=f"registered index ({', '.join(sorted(PRESETS))}); reads the shared caches by default")
     parser.add_argument("--tickers-file", help="text file, one ticker per line, # comments")
     parser.add_argument("--index-symbol", help="benchmark symbol for index-level reads")
     parser.add_argument("--label", help="label used in headings/report names")
@@ -420,12 +480,10 @@ def run(argv: list[str] | None = None) -> str:
     if valid.empty:
         raise SystemExit("error: not enough history for the lookback window")
     if args.cache_dir:
-        cache = Path(args.cache_dir)
-        cache.mkdir(parents=True, exist_ok=True)
         out = breadth.copy()
         if index_close is not None:
             out = out.join(index_close.rename("index_close"))
-        out.to_csv(cache / f"nhnl_daily_{label}.csv")
+        cache_paths.write_atomic(Path(args.cache_dir) / f"nhnl_daily_{label}.csv", out.to_csv())
 
     weekly = valid["weekly_ratio"].resample("W-FRI").last().dropna()
     weekly_nh = valid["nh"].resample("W-FRI").sum().reindex(weekly.index)

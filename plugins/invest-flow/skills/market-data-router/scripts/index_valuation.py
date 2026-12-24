@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import csv
+import io
 import json
 import math
 import sys
@@ -234,12 +235,12 @@ def load_series(path: Path, column: str | None = None,
 
 
 def write_series(path: Path, series: Series, column: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["date", column])
-        for day, value in zip(series.dates, series.values):
-            writer.writerow([day.isoformat(), f"{value:g}"])
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["date", column])
+    for day, value in zip(series.dates, series.values):
+        writer.writerow([day.isoformat(), f"{value:g}"])
+    cache_paths.write_atomic(path, buffer.getvalue())
 
 
 def merge_series(old: Series | None, new: Series) -> Series:
@@ -289,8 +290,7 @@ def update_meta(cache_dir: Path, code: str, metric: str, series: Series, *,
         "observations": len(series),
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    cache_paths.write_atomic(path, json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
     return meta
 
 
@@ -468,7 +468,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "fetch" and args.symbol and len(args.code) > 1:
         raise SystemExit("error: --symbol applies to a single --code")
-    return args.func(args)
+    if args.command == "show":
+        return args.func(args)
+    try:
+        with cache_paths.refresh_lock(Path(args.cache_dir)):  # merge is read-then-write
+            return args.func(args)
+    except cache_paths.RefreshLocked as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

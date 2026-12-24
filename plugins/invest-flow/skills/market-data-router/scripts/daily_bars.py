@@ -19,21 +19,19 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
-import os
 import re
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Iterator
+from typing import Callable, Iterable
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 import cache_paths
+from cache_paths import RefreshLocked, refresh_lock, write_atomic
 
 SKILLS_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY_PATH = SKILLS_ROOT / "monitor-market-regime" / "assets" / "index-registry.json"
@@ -41,7 +39,6 @@ REGISTRY_PATH = SKILLS_ROOT / "monitor-market-regime" / "assets" / "index-regist
 DEFAULT_START = "2021-01-01"
 CHUNK_SIZE = 100
 STATUS_NAME = "_status.json"
-LOCK_NAME = ".refresh.lock"
 COLUMNS = ["close", "volume"]
 
 # A refreshed file may lose a few bars to vendor clean-ups, not whole months.
@@ -51,6 +48,8 @@ MAX_START_SHIFT_DAYS = 30
 # Breadth cutoff: the last session on which enough members have a close.
 MIN_COVERAGE = 0.95
 SUSPENDED_AFTER_SESSIONS = 5
+MAX_SUSPENDED = 0.05  # more members than this stopping at once is a data problem
+STRAY_COVERAGE = 0.50  # dates below this are vendor noise, not sessions
 
 # Yahoo suffix -> (time zone, regular close). Bars of the running session are
 # dropped until the close plus a margin for the closing auction and vendor lag.
@@ -64,10 +63,6 @@ CLOSE_MARGIN = timedelta(minutes=30)
 SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9-]*(\.[A-Z]{1,3})?")
 
 Downloader = Callable[[list[str], str], dict[str, pd.DataFrame]]
-
-
-class RefreshLocked(RuntimeError):
-    """Another refresh is already writing to the same cache root."""
 
 
 # --------------------------------------------------------------------------
@@ -86,7 +81,11 @@ def load_ticker_list(path: Path) -> list[str]:
 
 def constituents(entry: dict) -> list[str]:
     """Members of a registry entry; ``constituents_file`` is relative to skills/."""
-    return load_ticker_list(SKILLS_ROOT / entry["constituents_file"])
+    path = SKILLS_ROOT / entry["constituents_file"]
+    members = load_ticker_list(path)
+    if not members:
+        raise ValueError(f"成分清单为空：{path}")
+    return members
 
 
 # --------------------------------------------------------------------------
@@ -116,42 +115,9 @@ def read_bars(symbol: str, root: Path | None = None) -> pd.DataFrame | None:
     return bars[COLUMNS].astype(float)
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-        os.chmod(tmp, 0o644)  # mkstemp is owner-only; the cache may be shared
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def load_status(root: Path | None = None) -> dict[str, dict]:
     path = cache_paths.daily_bars_dir(root) / STATUS_NAME
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-@contextlib.contextmanager
-def refresh_lock(root: Path | None = None) -> Iterator[None]:
-    """Exclusive, crash-safe lock on a cache root; fails at once when taken."""
-    base = root or cache_paths.cache_root()
-    base.mkdir(parents=True, exist_ok=True)
-    try:
-        import fcntl
-    except ImportError:  # Windows: no flock, so do not pretend to be protected
-        print("warning: file locking unavailable; do not run two refreshes at once",
-              file=sys.stderr)
-        yield
-        return
-    with (base / LOCK_NAME).open("a", encoding="utf-8") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RefreshLocked(f"another refresh is writing to {base}") from exc
-        yield  # closing the file releases the lock
 
 
 # --------------------------------------------------------------------------
@@ -235,7 +201,7 @@ def refresh(symbols: Iterable[str], root: Path | None = None, *,
                 stamp = now or datetime.now(timezone.utc)
                 for symbol in chunk:
                     _store(symbol, fetched.get(symbol), error, stamp, root, status, result)
-                _write_atomic(status_path, json.dumps(
+                write_atomic(status_path, json.dumps(
                     status, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
     return result
 
@@ -257,7 +223,7 @@ def _store(symbol: str, raw: pd.DataFrame | None, error: str | None, stamp: date
         reason = error
     checked = stamp.isoformat(timespec="seconds")
     if reason is None:
-        _write_atomic(bars_path(symbol, root), new.to_csv(
+        write_atomic(bars_path(symbol, root), new.to_csv(
             index_label="date", date_format="%Y-%m-%d", lineterminator="\n"))
         status[symbol] = {"status": "ok", "source": "Yahoo Finance", "updated_at": checked,
                           "last": str(new.index[-1].date()), "rows": len(new)}
@@ -281,6 +247,7 @@ class PoolCloses:
     closes: pd.DataFrame  # date x member; members without a file are all-NaN
     missing: list[str]
     stale: dict[str, str]
+    first: dict[str, pd.Timestamp]  # symbol -> first bar on file, before any slicing
     frozen: dict[str, str] = field(default_factory=dict)  # symbol -> last traded day
 
 
@@ -304,41 +271,54 @@ def load_closes(symbols: list[str], root: Path | None = None, start: str | None 
     if len({MARKETS[market_of(s)][0] for s in symbols}) > 1:
         raise ValueError("one table cannot mix markets with different trading days")
     status = load_status(root)
-    columns, missing, frozen = {}, [], {}
+    columns, missing, first, frozen = {}, [], {}, {}
     for symbol in symbols:
         bars = read_bars(symbol, root)
         if bars is None or bars.empty:
             missing.append(symbol)
         else:
             columns[symbol] = bars["close"]
+            first[symbol] = bars.index[0]
             since = frozen_since(bars.loc[:end])
             if since:
                 frozen[symbol] = since
     closes = pd.DataFrame(columns).sort_index().reindex(columns=symbols)
     stale = {s: status[s].get("reason", "") for s in symbols
              if status.get(s, {}).get("status") == "stale" and s not in missing}
-    return PoolCloses(closes.loc[start:end], missing, stale, frozen)
+    return PoolCloses(closes.loc[start:end], missing, stale, first, frozen)
 
 
-def coverage_cutoff(pool: PoolCloses, min_coverage: float = MIN_COVERAGE) -> pd.Timestamp | None:
-    """Last session on which at least ``min_coverage`` of members have a close.
+def listed_table(pool: PoolCloses) -> pd.DataFrame:
+    """Which members were listed on each date, going by their first bar on file."""
+    dates = pool.closes.index
+    return pd.DataFrame({s: dates >= pool.first[s] if s in pool.first else False
+                         for s in pool.closes.columns}, index=dates, dtype=bool)
+
+
+def coverage(pool: PoolCloses) -> pd.Series:
+    """Share of the members expected to have a close on each date that have one.
 
     Members not listed yet are not expected to have one. Neither are members
     whose fetch succeeded but whose bars stopped more than
-    SUSPENDED_AFTER_SESSIONS sessions earlier: they are suspended. Members with
-    a failed fetch or no file always count as missing, so a broken refresh
-    holds the cutoff back instead of shrinking the sample unnoticed.
+    SUSPENDED_AFTER_SESSIONS sessions earlier: they are suspended. When more
+    than MAX_SUSPENDED of the listed members stopped, the vendor is late and
+    they all count as missing. Members with a failed fetch or no file always do.
     """
-    closes = pool.closes
-    has_close = closes.notna()
-    listed = has_close.cummax()
+    has_close = pool.closes.notna()
+    listed = listed_table(pool)
     recent = has_close.rolling(SUSPENDED_AFTER_SESSIONS + 1, min_periods=1).max().astype(bool)
-    failed = [s for s in closes.columns if s in pool.stale]
-    expected = listed & recent
-    expected[failed] = listed[failed]
-    expected[pool.missing] = True
-    coverage = has_close.sum(axis=1) / expected.sum(axis=1).clip(lower=1)
-    covered = coverage.index[coverage >= min_coverage]
+    suspended = listed & ~recent
+    suspended[[s for s in suspended.columns if s in pool.stale]] = False
+    plausible = suspended.sum(axis=1) <= MAX_SUSPENDED * listed.sum(axis=1)
+    excused = suspended.sum(axis=1).where(plausible, 0)
+    expected = listed.sum(axis=1) + len(pool.missing) - excused
+    return has_close.sum(axis=1) / expected.clip(lower=1)
+
+
+def coverage_cutoff(pool: PoolCloses, min_coverage: float = MIN_COVERAGE) -> pd.Timestamp | None:
+    """Last session on which at least ``min_coverage`` of expected members have a close."""
+    share = coverage(pool)
+    covered = share.index[share >= min_coverage]
     return covered[-1] if len(covered) else None
 
 
@@ -369,9 +349,16 @@ def _print_index(entry: dict, root: Path | None) -> bool:
         print(f"  缺文件 {symbol}")
     for symbol, reason in pool.stale.items():
         print(f"  过期 {symbol}：{reason}（保留至 {pool.closes[symbol].last_valid_index().date()}）")
+    dates = pool.closes.index
+    late = cutoff is None or cutoff < dates[-1]
+    if late and len(dates):
+        print(f"  覆盖率不足：最新日期 {dates[-1].date()} 只有 {coverage(pool).iloc[-1]:.0%} 的成分股有数据")
+    for symbol in members:
+        if symbol in pool.first and symbol not in pool.stale and pd.isna(pool.closes[symbol].iloc[-1]):
+            print(f"  滞后 {symbol}：最后收盘 {pool.closes[symbol].last_valid_index().date()}")
     for symbol, since in pool.frozen.items():
         print(f"  无成交 {symbol}：{since} 之后价格未变（停牌或 Yahoo 停更，请核对）")
-    return not pool.missing and not pool.stale
+    return not (pool.missing or pool.stale or late)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -388,9 +375,12 @@ def main(argv: list[str] | None = None) -> int:
             cmd.add_argument("--start", default=DEFAULT_START)
     args = parser.parse_args(argv)
     entries = _select(args.code, args.all)
+    try:
+        symbols = [s for entry in entries for s in constituents(entry)]
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"error: 无法读取成分清单：{exc}") from exc
 
     if args.command == "fetch":
-        symbols = [s for entry in entries for s in constituents(entry)]
         try:
             result = refresh(symbols, args.cache_root, start=args.start)
         except RefreshLocked as exc:

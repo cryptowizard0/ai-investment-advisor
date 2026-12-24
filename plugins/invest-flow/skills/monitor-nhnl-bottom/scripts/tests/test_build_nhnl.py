@@ -236,8 +236,47 @@ class CachedPresetTests(unittest.TestCase):
         self.assertEqual(result["asof"], "2026-12-22")
         self.assertEqual(result["n_eligible"], len(self.members))
         self.assertTrue(any("覆盖率不足" in note for note in result["data_notes"]))
-        self.assertTrue(any("2026-12-23" in note and "不一致" in note
+        self.assertAlmostEqual(result["index"]["close"], self.index_close.loc["2026-12-22"])
+        self.assertTrue(any("2026-12-23" in note and "截断" in note
                             for note in result["data_notes"]))
+
+    def test_index_prices_after_the_cutoff_change_nothing(self) -> None:
+        expected = self.run_json()
+        for day in pd.bdate_range("2026-12-23", periods=3):
+            self.index_close.loc[day] = self.index_close.iloc[-1] * 2
+        self.index_close.to_csv(self.index_file, index_label="date")
+        result = self.run_json()
+        self.assertEqual(result["index"], expected["index"])
+        self.assertEqual(result["state"], expected["state"])
+
+    def test_stray_date_of_one_member_is_removed(self) -> None:
+        expected = self.run_json()
+        prices = self.prices.copy()
+        prices.loc[pd.Timestamp("2026-11-21")] = float("nan")  # a Saturday
+        prices.loc[pd.Timestamp("2026-11-21"), self.members[0]] = 101.0
+        self.store(prices.sort_index())
+        result = self.run_json()
+        self.assertEqual(result["n_eligible"], expected["n_eligible"])
+        self.assertEqual(result["state"], expected["state"])
+        self.assertTrue(any("2026-11-21" in note for note in result["data_notes"]))
+
+    def test_members_lost_to_gaps_are_reported(self) -> None:
+        prices = self.prices.copy()
+        prices.iloc[-20, :12] = float("nan")
+        self.store(prices)
+        result = self.run_json()
+        self.assertEqual(result["n_eligible"], len(self.members) - 12)
+        note = next(n for n in result["data_notes"] if "中间缺数据" in n)
+        self.assertIn("12 只", note)
+        self.assertIn(self.members[0], note)
+
+    def test_past_gaps_that_shrank_the_sample_are_reported(self) -> None:
+        prices = self.prices.copy()
+        prices.iloc[10, :12] = float("nan")  # out of the final window again
+        self.store(prices)
+        result = self.run_json()
+        self.assertEqual(result["n_eligible"], len(self.members))
+        self.assertTrue(any("历史" in n and "12 只" in n for n in result["data_notes"]))
 
     def test_empty_pool_and_missing_index_close_fail_loudly(self) -> None:
         self.index_file.unlink()
@@ -245,6 +284,17 @@ class CachedPresetTests(unittest.TestCase):
             self.run_json()
         with mock.patch.dict(os.environ, {"INVESTFLOW_CACHE_DIR": str(self.root / "empty")}):
             with self.assertRaisesRegex(SystemExit, "daily_bars.py fetch --code SOX"):
+                self.run_json()
+
+    def test_unreadable_list_only_breaks_its_own_preset(self) -> None:
+        with mock.patch.object(bn.daily_bars, "constituents",
+                               side_effect=lambda e: ["NVDA"] if e["code"] != "SOX"
+                               else (_ for _ in ()).throw(FileNotFoundError("sox list"))):
+            presets, errors = bn.load_presets()
+        self.assertEqual(set(errors), {"sox"})
+        self.assertIn("ndx", presets)
+        with mock.patch.multiple(bn, PRESETS=presets, PRESET_ERRORS=errors):
+            with self.assertRaisesRegex(SystemExit, "sox list"):
                 self.run_json()
 
     def test_bare_cache_dir_writes_to_the_shared_root(self) -> None:

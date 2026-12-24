@@ -85,6 +85,8 @@ def _load_or_fetch_live(
     code = entry["code"]
     preset_name = entry.get("nhnl_preset")
     if not preset_name or preset_name not in bn.PRESETS:
+        if preset_name in bn.PRESET_ERRORS:
+            raise ValueError(bn.PRESET_ERRORS[preset_name])
         raise ValueError(f"{code} 没有内置 NH-NL 成分预设，请使用 --breadth-file 或 --prices-file 离线模式。")
     tickers = bn.PRESETS[preset_name]["tickers"]
     symbol = entry["yahoo_symbol"]
