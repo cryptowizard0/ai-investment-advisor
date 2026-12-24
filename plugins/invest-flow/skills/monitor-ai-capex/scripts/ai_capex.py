@@ -34,6 +34,7 @@ DEFAULT_MAX_AGE = 120
 FIELDS = ("run_date", "id", "value", "asof", "source", "url")
 ZONES = ((70, "danger"), (50, "alert"), (30, "watch"), (0, "calm"))
 MIN_GPU_TRENDS = 3
+GPU_URLS = {"silicondata": gr.SD_BASE, "ornn": "https://data.ornn.com/preview"}
 IPO_TICKER, IPO_PRICE = "ANT", 83.0
 NOT_DUE = 3  # exit code of `due` when the last run is too recent
 
@@ -130,12 +131,12 @@ def validate_rows(rows: Any, run_date: date, indicators: list[Row], previous: di
         value = row.get("value")
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             errors.append(f"{name} value：必须是数字；没有新数据就沿用上次的 value 和 asof")
-        if not re.search(r"[\u4e00-\u9fff]", str(row.get("source") or "")):
+        if not re.search(r"[\u4e00-\u9fff]", row.get("source") if isinstance(row.get("source"), str) else ""):
             errors.append(f"{name} source：需要一句中文出处")
-        if not re.match(r"https://\S+$", str(row.get("url") or "")):
+        if not re.match(r"https://\S+$", row.get("url") if isinstance(row.get("url"), str) else ""):
             errors.append(f"{name} url：需要 https 链接")
         try:
-            asof = date.fromisoformat(str(row.get("asof")))
+            asof = gr.parse_day(row.get("asof"))
         except ValueError:
             errors.append(f"{name} asof：日期要写成 YYYY-MM-DD")
             continue
@@ -177,6 +178,7 @@ def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict
         r["carried"] = bool(prev) and (r["value"], r["asof"]) == (prev["value"], prev["asof"])
         r["previous_text"] = prev["value_text"] if prev else None
         r["score_change"] = r["score"] - prev["score"] if prev else None
+        r["share"] = round(r["weight"] / total * 100, 1)
         r["impact"] = round(r["score_change"] * r["weight"] / total, 1) if prev else None
     composite = weighted(now)
     previous = weighted(list(old.values())) if old else None
@@ -184,7 +186,8 @@ def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict
     for name in pillars_of(indicators):
         score = weighted([r for r in now if r["pillar"] == name])
         was = weighted([r for r in old.values() if r["pillar"] == name]) if old else None
-        pillars.append({"name": name, "score": score, "weight": sum(r["weight"] for r in now if r["pillar"] == name),
+        pillars.append({"name": name, "score": score,
+                        "share": round(sum(r["weight"] for r in now if r["pillar"] == name) / total * 100, 1),
                         "change": None if was is None else round(score - was, 1)})
     movers = sorted((r for r in now if r["score_change"]), key=lambda r: -abs(r["score_change"] * r["weight"]))
     return {
@@ -205,8 +208,10 @@ def gpu_rows(cache: Path, today: date) -> list[Row]:
     """Average four-week change and share of rising readings, from the GPU rental cache."""
     data = gr.summarize(gr.load_cache(cache), today)
     main, check = gr.SOURCES[data["primary"]], gr.SOURCES[data["check"]]
-    months = [g["month"] for g in data["gpus"] if g["month"] is not None]
-    checks = [g["check_month"] for g in data["gpus"] if g["check_month"] is not None]
+    # An outdated card has no trend, so neither its change nor its date may count.
+    main_rows = [(g["month"], g["date"]) for g in data["gpus"] if g["month"] is not None]
+    check_rows = [(g["check_month"], g["check_date"]) for g in data["gpus"] if g["check_month"] is not None]
+    months, checks = [v for v, _ in main_rows], [v for v, _ in check_rows]
     if len(months) < MIN_GPU_TRENDS:
         raise ValueError(f"{cache} 里能算四周涨跌的显卡不足 {MIN_GPU_TRENDS} 张，请先运行 gpu_rental.py fetch")
     average = sum(months) / len(months)
@@ -214,11 +219,12 @@ def gpu_rows(cache: Path, today: date) -> list[Row]:
     rising = sum(v >= gr.TREND_FLAT for v in both)
     other = f"；{check} 平均 {sum(checks) / len(checks):+.1f}%" if checks else ""
     return [
-        {"id": "gpu_rent_1m", "value": round(average, 1), "asof": data["oldest"], "url": gr.SD_BASE
-         if data["primary"] == "silicondata" else "https://data.ornn.com/preview",
+        {"id": "gpu_rent_1m", "value": round(average, 1), "asof": min(day for _, day in main_rows),
+         "url": GPU_URLS[data["primary"]],
          "source": f"{main} {len(months)} 张卡四周平均{other}".replace("-", "−")},
-        {"id": "gpu_breadth", "value": round(rising / len(both) * 100, 1), "asof": data["oldest"],
-         "url": "https://data.ornn.com/preview" if checks else gr.SD_BASE,
+        {"id": "gpu_breadth", "value": round(rising / len(both) * 100, 1),
+         "asof": min(day for _, day in main_rows + check_rows),
+         "url": GPU_URLS[data["check"] if checks else data["primary"]],
          "source": f"{main}{f' 与 {check}' if checks else ''} 共 {len(both)} 个读数，{rising} 个四周涨 {gr.TREND_FLAT:g}% 以上"},
     ]
 
@@ -347,8 +353,8 @@ def main(argv: list[str] | None = None) -> int:
         print("读数需要修改：\n" + "\n".join(f"- {e}" for e in errors), file=sys.stderr)
         return 1
     kept = kept + [{"run_date": run_date, **{k: row[k] for k in FIELDS[1:]}} for row in rows]
+    summary = summarize(kept, indicators, run_date)  # before saving, so a failure leaves the history intact
     save_json(args.cache, kept)
-    summary = summarize(kept, indicators, run_date)
     print(f"已写入 {args.cache}：{run_date} 共 {len(rows)} 行，综合系数 {summary['composite']:g}")
     return 0
 

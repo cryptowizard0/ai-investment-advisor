@@ -74,7 +74,7 @@ class NotesChecker:
 
     def day(self, value: Any, where: str) -> None:
         try:
-            date.fromisoformat(str(value))
+            gr.parse_day(value)
         except ValueError:
             self.errors.append(f"{where}：日期要写成 YYYY-MM-DD")
 

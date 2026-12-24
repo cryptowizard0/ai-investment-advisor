@@ -164,6 +164,13 @@ class NotesTests(unittest.TestCase):
         notes["watch"].pop()
         self.assertEqual(len(rr.validate_notes(notes)), 5)
 
+    def test_only_plain_dates_are_accepted(self) -> None:
+        for bad in ("20261223", "2026-W52-3", 20261223, None, "2026-02-30", "2026-12-23 "):
+            with self.subTest(bad=bad):
+                notes = valid_notes()
+                notes["signals"][0]["date"] = bad
+                self.assertEqual(len(rr.validate_notes(notes)), 1)
+
     def test_malformed_rows_do_not_crash(self) -> None:
         notes = valid_notes()
         notes.update(points="x", signals=["y", "z"], quotes=[{}], missing="none")

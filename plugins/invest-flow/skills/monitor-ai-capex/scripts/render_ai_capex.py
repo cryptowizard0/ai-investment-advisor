@@ -133,7 +133,7 @@ def render_markdown(summary: dict[str, Any], notes: dict[str, Any], html_name: s
     out += [*heading("三个支柱"), "| 支柱 | 风险分 | 较上次 | 占权重 | 风险方向 | 较上期 | 理由 | 升温条件 | 降温条件 |",
             "|---|---:|---:|---:|---|---|---|---|---|"]
     for p, v in zip(summary["pillars"], notes["verdicts"]):
-        out.append(f"| {p['name']} | {p['score']:g} | {points_text(p['change'])} | {p['weight']} | {v['view']} | "
+        out.append(f"| {p['name']} | {p['score']:g} | {points_text(p['change'])} | {p['share']:g}% | {v['view']} | "
                    f"{v['change']} | {cell(v['reason'])} | {cell(v['up_if'])} | {cell(v['down_if'])} |")
     if summary["previous"] is not None:
         out += heading("变化最大的两个指标")
@@ -145,7 +145,7 @@ def render_markdown(summary: dict[str, Any], notes: dict[str, Any], html_name: s
     for r in summary["indicators"]:
         mark = f"（{'、'.join(tags(r))}）" if tags(r) else ""
         out.append(f"| {cell(r['name'])} | {r['pillar']} | {r['value_text']} | {r['score']} | {points_text(r['score_change'])} | "
-                   f"{r['weight']} | {cell(notes['comments'][r['id']])} | {r['asof']}{mark} | [{cell(r['source'])}]({r['url']}) |")
+                   f"{r['share']:g}% | {cell(notes['comments'][r['id']])} | {r['asof']}{mark} | [{cell(r['source'])}]({r['url']}) |")
     out += [*heading("接下来盯三件事"), *[f"{i}. {w}" for i, w in enumerate(notes["watch"], 1)]]
     if len(summary["history"]) > 1:
         out += [*heading("历次综合系数"), "| 日期 | 综合系数 | 区间 |", "|---|---:|---|"]
@@ -213,7 +213,7 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) ->
     warnings = "".join(f'<p class="stale">{esc(text)}</p>' for text in (crossing(summary), stale_text(summary)) if text)
 
     tiles = "".join(
-        f'<div class="tile"><div class="tile-name">{esc(p["name"])} · 占 {p["weight"]}%</div>'
+        f'<div class="tile"><div class="tile-name">{esc(p["name"])} · 占 {p["share"]:g}%</div>'
         f'<div class="price">{p["score"]:g}<small>{change_span(p["change"])}</small></div>'
         f'<div class="bar"><b class="{score_tone(p["score"])}" style="width:{p["score"]:g}%"></b></div></div>'
         for p in summary["pillars"])
@@ -248,7 +248,7 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) ->
         f'<details><summary>什么情况会改判</summary><p><b>风险升温：</b>{bold(v["up_if"])}<br>'
         f'<b>风险降温：</b>{bold(v["down_if"])}</p></details></div>' for v in notes["verdicts"])
 
-    rulers = "".join(f'<tr><td>{esc(r["name"])}</td><td>{r["weight"]}</td><td>{ruler(r, "risk_low")}</td>'
+    rulers = "".join(f'<tr><td>{esc(r["name"])}</td><td>{r["share"]:g}%</td><td>{ruler(r, "risk_low")}</td>'
                      f'<td>{ruler(r, "risk_high")}</td></tr>' for r in summary["indicators"])
     sources = "".join(f'<li><a href="{esc(s["url"])}" target="_blank" rel="noopener">{esc(s["title"])}</a></li>'
                       for s in notes.get("sources", []))

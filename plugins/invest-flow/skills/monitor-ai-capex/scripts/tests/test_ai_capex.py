@@ -106,11 +106,13 @@ class SummaryTests(unittest.TestCase):
 
 
 class AutomaticTests(unittest.TestCase):
-    def gpu_cache(self, root: Path, sd: float, ornn: float) -> Path:
+    def gpu_cache(self, root: Path, sd: float | None, ornn: float | None, late: dict | None = None) -> Path:
+        """``late`` maps (source, gpu) to how many days that series lags behind December 23."""
         end = date(2026, 12, 23)
-        readings = [gr.Reading(end - timedelta(days=back), source, gpu, "neocloud",
+        late = late or {}
+        readings = [gr.Reading(end - timedelta(days=back + late.get((source, gpu), 0)), source, gpu, "neocloud",
                                100 + (final - 100) * max(0, 28 - back) / 28, "https://example.com")
-                    for source, final in (("silicondata", sd), ("ornn", ornn)) for gpu in gr.GPUS for back in range(45)]
+                    for source, final in (("silicondata", sd), ("ornn", ornn)) if final for gpu in gr.GPUS for back in range(45)]
         gr.save_cache(root / "series.csv", readings)
         return root / "series.csv"
 
@@ -120,6 +122,24 @@ class AutomaticTests(unittest.TestCase):
         self.assertAlmostEqual(rent["value"], 10, places=1)
         self.assertEqual((breadth["value"], breadth["asof"]), (50, "2026-12-23"))
         self.assertIn("Ornn 平均 −", rent["source"])
+
+    def test_gpu_dates_come_from_the_contributing_series(self) -> None:
+        today = date(2026, 12, 24)
+        for late, rent_day, breadth_day in (({("silicondata", "B300"): 19, ("ornn", "H100"): 19}, "2026-12-23", "2026-12-23"),
+                                            ({("silicondata", "B300"): 2}, "2026-12-21", "2026-12-21"),
+                                            ({("ornn", "H100"): 2}, "2026-12-23", "2026-12-21")):
+            with self.subTest(late=late), tempfile.TemporaryDirectory() as tmp:
+                rent, breadth = ac.gpu_rows(self.gpu_cache(Path(tmp), 110, 85, late), today)
+                self.assertEqual((rent["asof"], breadth["asof"]), (rent_day, breadth_day))
+
+    def test_gpu_links_match_the_index_used(self) -> None:
+        sd, ornn = ac.GPU_URLS["silicondata"], ac.GPU_URLS["ornn"]
+        stale_sd = {("silicondata", g): 19 for g in ("H100", "H200")}
+        for prices, late, expected in (((110, 85), {}, (sd, ornn)), ((110, None), {}, (sd, sd)),
+                                       ((None, 110), {}, (ornn, ornn)), ((110, 110), stale_sd, (ornn, sd))):
+            with self.subTest(prices=prices, late=late), tempfile.TemporaryDirectory() as tmp:
+                data = ac.gpu_rows(self.gpu_cache(Path(tmp), *prices, late), date(2026, 12, 24))
+                self.assertEqual(tuple(r["url"] for r in data), expected)
 
     def test_gpu_rows_refuse_a_missing_or_old_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,6 +212,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((code, text.count("\n- ")), (1, 6))
         self.assertEqual(self.cache.read_text(encoding="utf-8"), before)
 
+    def test_odd_dates_and_types_never_reach_the_history(self) -> None:
+        self.record(DAY1, rows(0.4, DAY1))
+        before = self.cache.read_text(encoding="utf-8")
+        for key, bad in (("asof", "20261224"), ("asof", "2026-W52-4"), ("asof", 20261224), ("source", ["来源"]), ("url", 1)):
+            with self.subTest(key=key, bad=bad):
+                data = rows(0.5, DAY2)
+                data[0][key] = bad
+                code, text = self.record(DAY2, data)
+                self.assertEqual((code, text.count("\n- ")), (1, 1))
+                self.assertEqual(self.cache.read_text(encoding="utf-8"), before)
+
+    def test_history_survives_a_failing_summary(self) -> None:
+        self.record(DAY1, rows(0.4, DAY1))
+        before = self.cache.read_text(encoding="utf-8")
+        with mock.patch.object(ac, "summarize", side_effect=TypeError("boom")), self.assertRaises(TypeError):
+            self.record(DAY2, rows(0.5, DAY2))
+        self.assertEqual(self.cache.read_text(encoding="utf-8"), before)
+
     def test_draft_is_not_overwritten(self) -> None:
         (self.root / f"draft-{DAY1}.json").write_text("[]", encoding="utf-8")
         self.assertEqual(self.run_cli("draft", "--date", DAY1)[0], 1)
@@ -258,6 +296,16 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("<script", page)
         self.assertIsNone(re.search(r'(?:src|<link[^>]*href)="?https?:', page))
         self.assertNotIn("output/", page)
+
+    def test_shares_add_up_when_weights_do_not(self) -> None:
+        custom = [{**r, "weight": r["weight"] * 2} for r in INDICATORS]
+        path = self.root / "indicators.json"
+        path.write_text(json.dumps(custom), encoding="utf-8")
+        summary = ac.summarize(ac.load_readings(self.cache), ac.load_indicators(path), DAY2)
+        self.assertEqual([p["share"] for p in summary["pillars"]], [45, 25, 30])
+        self.assertEqual(sum(r["share"] for r in summary["indicators"]), 100)
+        self.assertIn("融资端 · 占 45%", rc.render_html(summary, {**valid_notes(), "verdicts": [
+            {**v, "change": "首次"} for v in valid_notes()["verdicts"]]}, "x.md"))
 
     def test_warns_next_to_a_zone_line(self) -> None:
         for score, expected in ((50.1, "离 50 的分界"), (48.0, ""), (31.9, "离 30 的分界"), (69, "离 70 的分界")):
