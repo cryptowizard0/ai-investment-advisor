@@ -112,6 +112,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.py` - market data router entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/cache_paths.py` - single rule for the index cache location (`INVESTFLOW_CACHE_DIR`, default `output/cache/market-data`)
 - `plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py` - shared pool of constituent daily bars (`fetch`, `show`): each security once per refresh, whole-file replacement, stale marking on failed fetches, refresh lock, and the coverage-based breadth cutoff
+- `plugins/invest-flow/skills/market-data-router/scripts/index_closes.py` - shared daily closes of the registered indices (`fetch`, `show`): one source per index from `close_source` in the registry, full-history replacement only after an overlap check against the old file, stale/lagging report through the exit code
 - `plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py` - shared index valuation series cache (StockCheck weekly P/E + P/B fetch, self-built series import, show) and the single percentile definition (strictly-below share, trailing calendar-year window, >=20 observations) used by monitor-index-cycle and monitor-index-valuation
 - `plugins/invest-flow/skills/research-earnings/scripts/generate_report.py` - earnings report analysis skeleton generator
 - `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator (10y default percentile column from the shared cache, optional `--index-close` index-level column and second-ruler table)
@@ -152,6 +153,7 @@ python -m unittest \
   plugins/invest-flow/skills/research-stock/scripts/tests/test_investflow_pipeline.py \
   plugins/invest-flow/skills/monitor-us-market/scripts/tests/test_create_report.py \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_daily_bars.py \
+  plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_closes.py \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_valuation.py \
   plugins/invest-flow/skills/monitor-index-valuation/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_calculate_cycles.py \
@@ -196,6 +198,10 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.
 # Refresh the shared constituent daily-bar pool (each security once), or check its coverage offline
 python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py fetch --all
 python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py show --code SOX
+
+# Refresh the shared index closes, or check their coverage and source offline
+python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --all
+python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py show --all
 
 # Read the NH-NL breadth state machine for the SOX universe from the pool and the index close cache
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py --preset sox --format markdown
@@ -351,6 +357,7 @@ Primary sources used by the packaged skills:
 - CFTC COT data
 - Web search for current market/news context
 - Silicon Data and Ornn public GPU rental indices, via `monitor-gpu-rental/scripts/gpu_rental.py`
+- China Securities Index Co. (000688), CNINDEX (399006) and Eastmoney (HSTECH) index closes, via `market-data-router/scripts/index_closes.py`
 - StockCheck index pages (weekly index-level TTM P/E and P/B for SOX / NDX / SPX), via `market-data-router/scripts/index_valuation.py`
 
 Index caliber conventions:
@@ -362,7 +369,7 @@ Reference cache:
 
 - `output/cache/market-data/` (index caches move to `INVESTFLOW_CACHE_DIR` when it is set)
 - `output/cache/market-data/daily-bars/` - constituent daily bars (`{SYMBOL}.csv`, `_status.json`)
-- `output/cache/market-data/index-cycle/` - fixed cycle cache (`{CODE}-close.csv`, `{CODE}-cycles.json`)
+- `output/cache/market-data/index-cycle/` - fixed cycle cache (`{CODE}-close.csv`, `{CODE}-cycles.json`, `_status.json` with the source of each close file)
 - `output/cache/market-data/nhnl/` - fixed NH-NL breadth cache (`nhnl_daily_{CODE}.csv`)
 - `output/cache/market-data/gpu-rental/` - GPU rental index readings (`series.csv`, grows with each fetch) and weekly notes
 - `output/cache/market-data/index-valuation/` - shared index valuation series (`{CODE}-pe.csv`, `{CODE}-pb.csv`, `{CODE}.meta.json`)

@@ -10,7 +10,7 @@ to fold into the final monitor report; it does not write report files itself.
 
 Data: a registered index (--preset) reads the shared daily-bar pool and the
 index close cache; --prices-file/--index-file run on explicit files; --online
-and custom --tickers-file universes download from yfinance.
+and custom --tickers-file universes download the members from yfinance.
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ if str(SHARED_DIR) not in sys.path:
 
 import cache_paths  # noqa: E402
 import daily_bars  # noqa: E402
+import index_closes  # noqa: E402
 
 # Elder's absolute thresholds on the ~7,000-issue US universe, in ratio form.
 # weekly_ratio = 5-day rolling sum of (daily NH-NL / eligible count), range [-5, +5].
@@ -53,7 +54,8 @@ def load_presets() -> tuple[dict[str, dict], dict[str, str]]:
         name = entry["code"].lower()
         try:
             presets[name] = {"tickers": daily_bars.constituents(entry),
-                             "index": entry["yahoo_symbol"], "label": entry["code"]}
+                             "index": entry["yahoo_symbol"], "label": entry["code"],
+                             "entry": entry}
         except (OSError, ValueError, KeyError) as exc:
             errors[name] = f"无法读取 {entry['code']} 的成分清单：{exc}"
     return presets, errors
@@ -293,7 +295,8 @@ def load_cached_prices(args: argparse.Namespace,
     if not index_path.exists():
         raise SystemExit(
             f"error: 缺少指数收盘 {index_path}；底背离判定需要它，"
-            "请先按 monitor-index-cycle 第 2 步写入，或改用 --index-file / --online")
+            f"请先运行 market-data-router/scripts/index_closes.py fetch --code {code}，"
+            "或改用 --index-file / --online")
     index_all = read_index_close(index_path).dropna().sort_index().loc[:args.as_of]
     index_close = index_all.loc[:cutoff]
     if index_close.empty:
@@ -375,7 +378,11 @@ def load_prices(args: argparse.Namespace, tickers: list[str],
     px = yf.download(tickers, start=args.start, auto_adjust=True,
                      progress=False)["Close"]
     index_close = None
-    if index_symbol:
+    if args.preset:
+        index_close = index_closes.download(PRESETS[args.preset]["entry"]).dropna().loc[args.start:]
+        if index_close.empty:
+            raise SystemExit(f"error: 没有抓到 {args.preset.upper()} 的指数收盘，请稍后重试")
+    elif index_symbol:
         raw = yf.download(index_symbol, start=args.start, auto_adjust=True,
                           progress=False)["Close"]
         index_close = raw.iloc[:, 0] if isinstance(raw, pd.DataFrame) else raw
@@ -455,7 +462,7 @@ def run(argv: list[str] | None = None) -> str:
     parser.add_argument("--prices-file", help="offline wide CSV of closes (Date + tickers)")
     parser.add_argument("--index-file", help="offline CSV: date,close for the index")
     parser.add_argument("--online", action="store_true",
-                        help="with --preset: download from yfinance instead of the caches")
+                        help="with --preset: download instead of reading the caches")
     parser.add_argument("--min-coverage", type=float, default=daily_bars.MIN_COVERAGE,
                         help="share of members needed on the breadth cutoff date (cache mode)")
     parser.add_argument("--cache-dir", nargs="?", const=str(cache_paths.nhnl_dir()),

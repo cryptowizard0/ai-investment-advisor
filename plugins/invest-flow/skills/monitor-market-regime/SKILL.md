@@ -33,7 +33,7 @@ description: "Read-only index market-regime synthesis (只适用于指数，不�
 
 | 数据 | 固定位置 | 来源 |
 |---|---|---|
-| 指数收盘 | `output/cache/market-data/index-cycle/{CODE}-close.csv` | `monitor-index-cycle` 第 2 步 |
+| 指数收盘 | `output/cache/market-data/index-cycle/{CODE}-close.csv` | `market-data-router/scripts/index_closes.py fetch --code {CODE}` |
 | 周期 JSON | `output/cache/market-data/index-cycle/{CODE}-cycles.json` | `calculate_cycles.py --format json` |
 | 每日宽度 | `output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv` | `build_nhnl.py --preset {code} --cache-dir` |
 | 估值序列 | `output/cache/market-data/index-valuation/{VAL_CODE}-pe.csv` | `market-data-router/scripts/index_valuation.py` 共用缓存 |

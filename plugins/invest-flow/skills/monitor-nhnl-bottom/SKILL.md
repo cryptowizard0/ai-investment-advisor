@@ -52,12 +52,14 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 ```bash
 # 刷新成分股日线池（多个指数重叠的股票只抓一次）
 python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py fetch --code SOX
+# 刷新指数收盘
+python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --code SOX
 # 从日线池和指数收盘缓存计算宽度
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
   --preset sox --cache-dir --format markdown
 ```
 
-- `--preset` 默认只读缓存、不联网：成分股取 `daily-bars/`，指数收盘取 `index-cycle/{CODE}-close.csv`（由 `monitor-index-cycle` 第 2 步写入）。缺任何一份都会报错并提示怎么补。`--online` 改为直接从 yfinance 抓取，不写日线池；Yahoo 没有科创50、创业板指、恒生科技的指数历史，这三个指数不要用。
+- `--preset` 默认只读缓存、不联网：成分股取 `daily-bars/`，指数收盘取 `index-cycle/{CODE}-close.csv`（由 `index_closes.py` 写入）。缺任何一份都会报错并提示怎么补。`--online` 改为直接抓取、不写缓存：成分股用 yfinance，指数收盘用登记表里的数据源。
 - 宽度截止日取成分股收盘覆盖率 ≥95%（`--min-coverage`）的最后一个交易日，不看指数是否已有收盘价。少数长期停牌的股票（不超过成分股的 5%）不拖累截止日，抓取失败的会；超过 5% 同时停更时按数据滞后处理。指数收盘也截到这一天。
 - 输出里的“数据提示”（舍去的交易日、剔除的异常日期、中间缺数据、缺失、过期、停牌、指数与宽度截止日不一致）要写进报告，不能略过。
 

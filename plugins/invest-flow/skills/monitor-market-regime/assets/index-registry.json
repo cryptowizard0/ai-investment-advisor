@@ -11,7 +11,8 @@
       "nhnl_preset": "ndx",
       "constituents_file": "monitor-nhnl-bottom/assets/ndx-constituents.txt",
       "valuation_code": "NDX",
-      "yahoo_symbol": "^NDX"
+      "yahoo_symbol": "^NDX",
+      "close_source": {"provider": "yahoo", "symbol": "^NDX"}
     },
     {
       "code": "SOX",
@@ -24,7 +25,8 @@
       "nhnl_preset": "sox",
       "constituents_file": "monitor-nhnl-bottom/assets/sox-constituents.txt",
       "valuation_code": "SOX",
-      "yahoo_symbol": "^SOX"
+      "yahoo_symbol": "^SOX",
+      "close_source": {"provider": "yahoo", "symbol": "^SOX", "start": "1999-01-04"}
     },
     {
       "code": "SPX",
@@ -37,7 +39,8 @@
       "nhnl_preset": "spx",
       "constituents_file": "monitor-nhnl-bottom/assets/spx-constituents.txt",
       "valuation_code": "SPX",
-      "yahoo_symbol": "^GSPC"
+      "yahoo_symbol": "^GSPC",
+      "close_source": {"provider": "yahoo", "symbol": "^GSPC"}
     },
     {
       "code": "000688",
@@ -50,7 +53,8 @@
       "nhnl_preset": "000688",
       "constituents_file": "monitor-nhnl-bottom/assets/000688-constituents.txt",
       "valuation_code": "000688",
-      "yahoo_symbol": "000688.SS"
+      "yahoo_symbol": "000688.SS",
+      "close_source": {"provider": "csindex", "symbol": "000688", "start": "2019-12-31"}
     },
     {
       "code": "399006",
@@ -64,7 +68,8 @@
       "nhnl_preset": "399006",
       "constituents_file": "monitor-nhnl-bottom/assets/399006-constituents.txt",
       "valuation_code": "399006",
-      "yahoo_symbol": "399006.SZ"
+      "yahoo_symbol": "399006.SZ",
+      "close_source": {"provider": "cnindex", "symbol": "399006", "start": "2010-06-01"}
     },
     {
       "code": "HSTECH",
@@ -78,7 +83,8 @@
       "nhnl_preset": "hstech",
       "constituents_file": "monitor-nhnl-bottom/assets/hstech-constituents.txt",
       "valuation_code": "HSTECH",
-      "yahoo_symbol": "HSTECH.HK"
+      "yahoo_symbol": "HSTECH.HK",
+      "close_source": {"provider": "eastmoney", "symbol": "124.HSTECH"}
     }
   ],
   "etf_redirects": {

@@ -36,9 +36,16 @@ description: "Create, verify, and update stock-index bull/bear market cycle tabl
 
 ### 2. 获取单一价格序列
 
-- 下载未经混源的日频 EOD 收盘序列；更新现有表时至少覆盖最后一个已确认峰/谷至截止日。
+- 已登记的 6 个指数（SOX、NDX、SPX、000688、399006、HSTECH）直接运行共用脚本，不要另写抓数脚本。脚本抓全历史、与旧文件比对后整份替换，退出码非 0 时按输出处理过期或落后的数据：
+
+```bash
+python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --code {CODE}
+```
+
+- 报告里的价格来源照抄 `index_closes.py show --code {CODE}` 的输出。
+- 未登记的指数才自行下载：未经混源的日频 EOD 收盘序列；更新现有表时至少覆盖最后一个已确认峰/谷至截止日。
 - 对拆分、指数重定基或异常零值做检查。不得把 ETF 价格与指数价格拼接。
-- 将数据整理为至少含 `date,close` 的 CSV，固定落盘到 `output/cache/market-data/index-cycle/{CODE}-close.csv`（`{CODE}` 统一大写标准代码，供本 skill 复跑与 `monitor-market-regime` 只读汇总）。
+- 未登记的指数将数据整理为至少含 `date,close` 的 CSV，固定落盘到 `output/cache/market-data/index-cycle/{CODE}-close.csv`（`{CODE}` 统一大写标准代码，供本 skill 复跑与 `monitor-market-regime` 只读汇总）。
 
 ### 3. 计算峰谷和当前周期
 

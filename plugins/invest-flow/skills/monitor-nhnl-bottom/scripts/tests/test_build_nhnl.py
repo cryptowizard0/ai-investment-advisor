@@ -280,11 +280,28 @@ class CachedPresetTests(unittest.TestCase):
 
     def test_empty_pool_and_missing_index_close_fail_loudly(self) -> None:
         self.index_file.unlink()
-        with self.assertRaisesRegex(SystemExit, "缺少指数收盘"):
+        with self.assertRaisesRegex(SystemExit, "缺少指数收盘.*index_closes.py fetch --code SOX"):
             self.run_json()
         with mock.patch.dict(os.environ, {"INVESTFLOW_CACHE_DIR": str(self.root / "empty")}):
             with self.assertRaisesRegex(SystemExit, "daily_bars.py fetch --code SOX"):
                 self.run_json()
+
+    def test_online_preset_takes_the_index_from_its_registered_source(self) -> None:
+        members = bn.PRESETS["000688"]["tickers"]
+        prices = pd.DataFrame({s: self.prices.iloc[:, n % 30] for n, s in enumerate(members)})
+        yahoo = mock.Mock()
+        yahoo.download.return_value = pd.concat({"Close": prices}, axis=1)
+        source = mock.Mock(return_value=self.index_close)
+        with (mock.patch.dict(sys.modules, {"yfinance": yahoo}),
+              mock.patch.dict(bn.index_closes.PROVIDERS, {"csindex": ("中证指数官网", source)})):
+            argv = ["--preset", "000688", "--online", "--format", "json"]
+            result = json.loads(bn.run(argv))
+            source.return_value = pd.Series(dtype=float)
+            with self.assertRaisesRegex(SystemExit, "没有抓到 000688 的指数收盘"):
+                bn.run(argv)
+        self.assertEqual(yahoo.download.call_count, 2)  # members only, once per run
+        self.assertEqual(source.call_args.args[0], "000688")
+        self.assertAlmostEqual(result["index"]["close"], self.index_close.iloc[-1])
 
     def test_unreadable_list_only_breaks_its_own_preset(self) -> None:
         with mock.patch.object(bn.daily_bars, "constituents",

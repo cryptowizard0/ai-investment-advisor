@@ -141,17 +141,21 @@ def download_yahoo(symbols: list[str], start: str) -> dict[str, pd.DataFrame]:
     return out
 
 
-def clean_bars(bars: pd.DataFrame, symbol: str, now: datetime) -> pd.DataFrame:
-    """Keep finished sessions with a usable close, in date order."""
-    zone, close_at = MARKETS[market_of(symbol)]
+def clean_sessions(frame: pd.DataFrame, market: str, now: datetime) -> pd.DataFrame:
+    """Keep finished sessions of ``market`` with a usable close, in date order."""
+    zone, close_at = MARKETS[market]
     local = now.astimezone(ZoneInfo(zone))
     finished = datetime.combine(local.date(), close_at, local.tzinfo) + CLOSE_MARGIN
     today = pd.Timestamp(local.date())
-    index = pd.DatetimeIndex(bars.index).tz_localize(None).normalize()
-    bars = bars.set_axis(index, axis=0).sort_index()
-    bars = bars[~bars.index.duplicated(keep="last")]
-    done = bars.index <= today if local >= finished else bars.index < today
-    return bars[done & (bars["close"] > 0)]
+    index = pd.DatetimeIndex(frame.index).tz_localize(None).normalize()
+    frame = frame.set_axis(index, axis=0).sort_index()
+    frame = frame[~frame.index.duplicated(keep="last")]
+    done = frame.index <= today if local >= finished else frame.index < today
+    return frame[done & (frame["close"] > 0)]
+
+
+def clean_bars(bars: pd.DataFrame, symbol: str, now: datetime) -> pd.DataFrame:
+    return clean_sessions(bars, market_of(symbol), now)
 
 
 def rejection(old: pd.DataFrame | None, new: pd.DataFrame) -> str | None:
@@ -327,7 +331,7 @@ def coverage_cutoff(pool: PoolCloses, min_coverage: float = MIN_COVERAGE) -> pd.
 # --------------------------------------------------------------------------
 
 
-def _select(codes: list[str] | None, everything: bool) -> list[dict]:
+def select_entries(codes: list[str] | None, everything: bool) -> list[dict]:
     registry = {entry["code"]: entry for entry in load_registry()}
     if everything:
         return list(registry.values())
@@ -374,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "fetch":
             cmd.add_argument("--start", default=DEFAULT_START)
     args = parser.parse_args(argv)
-    entries = _select(args.code, args.all)
+    entries = select_entries(args.code, args.all)
     try:
         symbols = [s for entry in entries for s in constituents(entry)]
     except (OSError, ValueError) as exc:
