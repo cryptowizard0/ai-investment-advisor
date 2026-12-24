@@ -74,6 +74,20 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 - `quality_flags`（缺失/降级/回退记录）
 - 标准字段（见 `references/field-schema.md`）
 
+## 共享缓存目录
+
+指数监控的缓存（`daily-bars/`、`index-cycle/`、`nhnl/`、`index-valuation/`）默认在 `output/cache/market-data/`。设置环境变量 `INVESTFLOW_CACHE_DIR` 后，脚本改用该目录，多个 worktree 可共用一份。规则只写在 `scripts/cache_paths.py`。各 skill 文档里写死的 `output/cache/market-data/...` 路径参数此时也要换成该目录。
+
+## 成分股日线池（共用数据层）
+
+6 个已登记指数的成分股日线由 `scripts/daily_bars.py` 维护，`monitor-nhnl-bottom` 只读。
+
+- 刷新：`python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py fetch --all`（或 `--code SOX --code NDX`），重叠的股票只抓一次；`show --all` 只看覆盖情况、不联网。
+- 文件：`daily-bars/{SYMBOL}.csv`（`date,close,volume`，`close` 为复权收盘价，`{SYMBOL}` 用 Yahoo 格式）；`_status.json` 记录每只股票上次抓取的结果。
+- 每次抓完整区间并整份替换，不与旧数据拼接。返回为空、历史明显变短或最新日期倒退时，保留旧文件并标记过期。未收盘的当日数据和空收盘价不写入。
+- “无成交”提示：文件末尾连续 6 个以上交易日零成交且价格不变，可能是停牌，也可能是 Yahoo 停更（如 `302132.SZ`），需用其他行情源核对。数据仍保留，不影响退出码。
+- 退出码：`0` 全部正常；`1` 有缺失或过期；`2` 另一个刷新任务正在写同一目录。
+
 ## 指数估值序列（共用数据层）
 
 `monitor-index-cycle` 与 `monitor-index-valuation` 的指数级估值序列（TTM P/E、P/B）统一由 `scripts/index_valuation.py` 维护，两个 skill 只读缓存、不各自找源，分位也只用这里的同一个定义。
@@ -87,6 +101,8 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 ## 资源
 
 - `scripts/fetch_market_data.py`：主脚本，输出统一 JSON 格式
+- `scripts/daily_bars.py`：成分股日线池（fetch / show）、清单读取、宽度截止日判断
+- `scripts/cache_paths.py`：共享缓存目录规则（`INVESTFLOW_CACHE_DIR`）
 - `scripts/index_valuation.py`：指数估值序列缓存（fetch / import / show）与共用分位定义
 - `references/provider-matrix.md`：路由矩阵与降级策略
 - `references/field-schema.md`：统一字段规范

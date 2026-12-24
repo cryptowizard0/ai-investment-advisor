@@ -40,7 +40,8 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 
 ### 1. 确定样本与基准
 
-- 内置 `--preset sox`（30 成分，2026-07-17 Invesco SOXQ 持仓口径）与 `--preset ndx`（101 证券 / 100 家公司，2026-12-21 Nasdaq 年度调仓口径，清单位于 `assets/ndx-constituents.txt`；调仓后需更新）。
+- 内置 6 个已登记指数：`--preset sox|ndx|spx|000688|399006|hstech`。清单在 `assets/{code}-constituents.txt`，由 `monitor-market-regime/assets/index-registry.json` 引用；生效日期、核对日期和来源写在文件头，报告里的“口径日期”取自这里。
+- 调仓后只改对应清单和文件头（代码用 Yahoo 格式，如 `688002.SS`、`300750.SZ`、`0700.HK`）；日线池里已移出股票的文件保留不删。
 - 其他指数/行业：整理成分清单为一行一个 ticker 的文本文件，用 `--tickers-file` + `--index-symbol` + `--label {CODE}`（脚本会自动将 `{CODE}` 规范为大写）。样本 <20 时先警告用户颗粒过粗。
 - 纳指统一用纳斯达克 100（`--preset ndx`，对应 `^NDX`），与 `monitor-index-cycle`、`monitor-index-valuation` 同口径。
 
@@ -49,16 +50,21 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 先完整阅读 `references/methodology.md`，再运行：
 
 ```bash
+# 刷新成分股日线池（多个指数重叠的股票只抓一次）
+python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py fetch --code SOX
+# 从日线池和指数收盘缓存计算宽度
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
-  --preset sox \
-  --cache-dir output/cache/market-data/nhnl \
-  --format markdown
+  --preset sox --cache-dir --format markdown
 ```
+
+- `--preset` 默认只读缓存、不联网：成分股取 `daily-bars/`，指数收盘取 `index-cycle/{CODE}-close.csv`（由 `monitor-index-cycle` 第 2 步写入）。缺任何一份都会报错并提示怎么补。`--online` 改为直接从 yfinance 抓取，不写日线池；Yahoo 没有科创50、创业板指、恒生科技的指数历史，这三个指数不要用。
+- 宽度截止日取成分股收盘覆盖率 ≥95%（`--min-coverage`）的最后一个交易日，不看指数是否已有收盘价。长期停牌的股票不拖累截止日，抓取失败的会。
+- 输出里的“数据提示”（舍去的交易日、缺失、过期、停牌、指数与宽度截止日不一致）要写进报告，不能略过。
 
 - 需要至少 lookback+252 个交易日历史（默认 `--start 2021-01-01`，`--lookback 252`）。
 - 离线复现/回测用 `--prices-file`（宽表收盘 CSV）+ `--index-file`。
 - `--as-of` 可截断到历史日期做事后验证。
-- `--cache-dir` 固定传 `output/cache/market-data/nhnl`：它写出的 `output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv` 是第 5 步 HTML 速览页和 `monitor-market-regime` 的共用图表/宽度数据源。
+- `--cache-dir` 不带值即写入共享缓存的 `nhnl/`（默认 `output/cache/market-data/nhnl`，设置了 `INVESTFLOW_CACHE_DIR` 时在该目录下）：写出的 `nhnl_daily_{CODE}.csv` 是第 5 步 HTML 速览页和 `monitor-market-regime` 的共用图表/宽度数据源。
 
 ### 3. 人工复核（脚本不替你判断的部分）
 

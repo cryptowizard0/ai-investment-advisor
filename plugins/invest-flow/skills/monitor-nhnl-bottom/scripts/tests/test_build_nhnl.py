@@ -1,8 +1,11 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
@@ -169,6 +172,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(result["recent_weeks"]), 8)
             self.assertTrue((tmp_path / "cache" / "nhnl_daily_TEST.csv").exists())
 
+    def test_registered_indices_are_available_as_presets(self) -> None:
+        self.assertEqual({p["label"] for p in bn.PRESETS.values()},
+                         {"SOX", "NDX", "SPX", "000688", "399006", "HSTECH"})
+
     def test_ndx_preset_loaded_with_constituents(self) -> None:
         preset = bn.PRESETS["ndx"]
         self.assertEqual(preset["index"], "^NDX")
@@ -177,6 +184,72 @@ class CliTests(unittest.TestCase):
         self.assertIn("NVDA", preset["tickers"])
         self.assertIn("AAPL", preset["tickers"])
         self.assertEqual(len(preset["tickers"]), len(set(preset["tickers"])))
+
+
+class CachedPresetTests(unittest.TestCase):
+    """--preset reads the shared pool; no test here touches the network."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        patcher = mock.patch.dict(os.environ, {"INVESTFLOW_CACHE_DIR": str(self.root)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.members = bn.PRESETS["sox"]["tickers"]
+        idx = pd.bdate_range(end="2026-12-22", periods=320)
+        self.prices = pd.DataFrame(
+            {s: [100 + (day * (n + 3)) % 37 for day in range(320)]
+             for n, s in enumerate(self.members)}, index=idx, dtype=float)
+        self.store(self.prices)
+        self.index_file = self.root / "index-cycle" / "SOX-close.csv"
+        self.index_file.parent.mkdir()
+        self.index_close = self.prices.mean(axis=1).rename("close")
+        self.index_close.to_csv(self.index_file, index_label="date")
+
+    def store(self, prices: pd.DataFrame) -> None:
+        bn.daily_bars.refresh(
+            list(prices), self.root, now=datetime(2026, 12, 24, 12, tzinfo=timezone.utc),
+            download=lambda wanted, start: {
+                s: pd.DataFrame({"close": prices[s], "volume": 1.0}) for s in wanted})
+
+    def run_json(self, *extra: str) -> dict:
+        return json.loads(bn.run(["--preset", "sox", "--format", "json", *extra]))
+
+    def test_cache_and_offline_modes_give_the_same_result(self) -> None:
+        self.prices.to_csv(self.root / "wide.csv")
+        cached = self.run_json()
+        self.assertEqual(cached.pop("data_notes"), [])
+        self.assertEqual(cached, self.run_json("--prices-file", str(self.root / "wide.csv"),
+                                               "--index-file", str(self.index_file)))
+
+    def test_index_close_alone_does_not_advance_the_cutoff(self) -> None:
+        day = pd.Timestamp("2026-12-23")
+        prices = self.prices.copy()
+        prices.loc[day] = float("nan")
+        prices.loc[day, self.members[0]] = 101.0
+        self.store(prices)
+        self.index_close.loc[day] = 120.0
+        self.index_close.to_csv(self.index_file, index_label="date")
+        result = self.run_json()
+        self.assertEqual(result["asof"], "2026-12-22")
+        self.assertEqual(result["n_eligible"], len(self.members))
+        self.assertTrue(any("覆盖率不足" in note for note in result["data_notes"]))
+        self.assertTrue(any("2026-12-23" in note and "不一致" in note
+                            for note in result["data_notes"]))
+
+    def test_empty_pool_and_missing_index_close_fail_loudly(self) -> None:
+        self.index_file.unlink()
+        with self.assertRaisesRegex(SystemExit, "缺少指数收盘"):
+            self.run_json()
+        with mock.patch.dict(os.environ, {"INVESTFLOW_CACHE_DIR": str(self.root / "empty")}):
+            with self.assertRaisesRegex(SystemExit, "daily_bars.py fetch --code SOX"):
+                self.run_json()
+
+    def test_bare_cache_dir_writes_to_the_shared_root(self) -> None:
+        self.run_json("--cache-dir")
+        self.assertTrue((self.root / "nhnl" / "nhnl_daily_SOX.csv").exists())
 
 
 if __name__ == "__main__":

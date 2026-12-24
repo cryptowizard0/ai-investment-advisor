@@ -1,0 +1,35 @@
+# PHLX Semiconductor (SOX) constituents: 30 securities
+# Effective: 2026-09-21 (annual reconstitution)
+# Verified: 2026-12-24 against Nasdaq Global Indexes weighting data for 2026-12-22
+# Source: https://indexes.nasdaqomx.com/Index/Weighting/SOX
+# Note: 2026-09-21 added LSCC, Q, SITM, TSEM; removed NVMI, QRVO, RMBS, SWKS
+ADI
+ALAB
+AMAT
+AMD
+ARM
+ASML
+AVGO
+COHR
+CRDO
+ENTG
+GFS
+INTC
+KLAC
+LRCX
+LSCC
+MCHP
+MPWR
+MRVL
+MTSI
+MU
+NVDA
+NXPI
+ON
+Q
+QCOM
+SITM
+TER
+TSEM
+TSM
+TXN

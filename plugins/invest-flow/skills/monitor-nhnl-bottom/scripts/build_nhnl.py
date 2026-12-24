@@ -8,7 +8,9 @@ adds index-level reads (Impulse System, value zone, autoenvelope, false
 downside breakouts). Prints a Chinese markdown summary or JSON for the agent
 to fold into the final monitor report; it does not write report files itself.
 
-Data: yfinance by default; --prices-file/--index-file run fully offline.
+Data: a registered index (--preset) reads the shared daily-bar pool and the
+index close cache; --prices-file/--index-file run on explicit files; --online
+and custom --tickers-file universes download from yfinance.
 """
 from __future__ import annotations
 
@@ -19,6 +21,13 @@ from pathlib import Path
 
 import pandas as pd
 
+SHARED_DIR = Path(__file__).resolve().parents[2] / "market-data-router" / "scripts"
+if str(SHARED_DIR) not in sys.path:
+    sys.path.insert(0, str(SHARED_DIR))
+
+import cache_paths  # noqa: E402
+import daily_bars  # noqa: E402
+
 # Elder's absolute thresholds on the ~7,000-issue US universe, in ratio form.
 # weekly_ratio = 5-day rolling sum of (daily NH-NL / eligible count), range [-5, +5].
 RATIO_CAPITULATION = -0.571  # Elder -4000: capitulation spike (S1)
@@ -27,27 +36,12 @@ RATIO_BULL_CONFIRM = 0.357   # Elder +2500: bear rallies do not reach this
 DIVERGENCE_SHALLOWER = 0.40  # second trough >=40% shallower (2008-09 calibration)
 DEEP_WEEK = -0.35            # ~Elder -2500: minimum depth for a divergence anchor
 
-# 30 SOX members per Invesco SOXQ holdings 2026-07-17. Refresh on rebalances;
-# applying current members to history carries mild survivorship bias.
-SOX_UNIVERSE = [
-    "NVDA", "AVGO", "MU", "AMAT", "KLAC", "LRCX", "AMD", "TXN", "MRVL", "ADI",
-    "INTC", "QCOM", "NXPI", "MPWR", "COHR", "ALAB", "TER", "MCHP", "CRDO",
-    "ON", "GFS", "ENTG", "MTSI", "RMBS", "SWKS", "QRVO",
-    "TSM", "ASML", "ARM", "NVMI",
-]
-
-
-def _load_ticker_list(path: Path) -> list[str]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [ln.split("#")[0].strip() for ln in lines if ln.split("#")[0].strip()]
-
-
-NDX_CONSTITUENTS_PATH = Path(__file__).resolve().parents[1] / "assets" / "ndx-constituents.txt"
-NDX_UNIVERSE = _load_ticker_list(NDX_CONSTITUENTS_PATH) if NDX_CONSTITUENTS_PATH.exists() else []
-
+# Registered indices and their dated constituent lists; applying current members
+# to history carries survivorship bias.
 PRESETS = {
-    "sox": {"tickers": SOX_UNIVERSE, "index": "^SOX", "label": "SOX"},
-    "ndx": {"tickers": NDX_UNIVERSE, "index": "^NDX", "label": "NDX"},
+    entry["code"].lower(): {"tickers": daily_bars.constituents(entry),
+                            "index": entry["yahoo_symbol"], "label": entry["code"]}
+    for entry in daily_bars.load_registry()
 }
 
 STATE_LABELS = {
@@ -246,17 +240,66 @@ def classify(breadth: pd.DataFrame, index_close: pd.Series | None) -> dict:
 def load_universe(args: argparse.Namespace) -> tuple[list[str], str | None, str]:
     if args.preset:
         preset = PRESETS[args.preset]
-        if not preset["tickers"]:
-            raise SystemExit(f"error: preset {args.preset!r} has no constituents configured")
         label = (args.label or preset["label"]).strip().upper()
         return preset["tickers"], preset["index"], label
     if not args.tickers_file:
         raise SystemExit("error: provide --preset or --tickers-file")
-    tickers = _load_ticker_list(Path(args.tickers_file))
+    tickers = daily_bars.load_ticker_list(Path(args.tickers_file))
     if not tickers:
         raise SystemExit(f"error: no tickers found in {args.tickers_file}")
     label = (args.label or "CUSTOM").strip().upper()
     return tickers, args.index_symbol, label
+
+
+def load_cached_prices(args: argparse.Namespace,
+                       tickers: list[str]) -> tuple[pd.DataFrame, pd.Series, list[str]]:
+    """Closes from the shared pool, cut at the last sufficiently covered session.
+
+    Returns notes for everything a reader should know about the inputs.
+    """
+    code = PRESETS[args.preset]["label"]
+    fetch_hint = f"market-data-router/scripts/daily_bars.py fetch --code {code}"
+    pool = daily_bars.load_closes(tickers, start=args.start, end=args.as_of)
+    cutoff = daily_bars.coverage_cutoff(pool, args.min_coverage)
+    if cutoff is None:
+        raise SystemExit(
+            f"error: {cache_paths.daily_bars_dir()} 中 {code} 的成分股日线覆盖率从未达到 "
+            f"{args.min_coverage:.0%}（缺 {len(pool.missing)}/{len(tickers)} 只）；"
+            f"请先运行 {fetch_hint}，或改用 --online / --prices-file")
+
+    index_path = Path(args.index_file) if args.index_file else cache_paths.index_close_path(code)
+    if not index_path.exists():
+        raise SystemExit(
+            f"error: 缺少指数收盘 {index_path}；底背离判定需要它，"
+            "请先按 monitor-index-cycle 第 2 步写入，或改用 --index-file / --online")
+    index_close = read_index_close(index_path)
+
+    notes = []
+    dropped = pool.closes.index[pool.closes.index > cutoff]
+    if len(dropped):
+        notes.append(f"成分股覆盖率不足 {args.min_coverage:.0%}，已舍去 {cutoff.date()} 之后的 "
+                     f"{len(dropped)} 个交易日（最新 {dropped[-1].date()}）")
+    if pool.missing:
+        notes.append(f"日线池缺 {len(pool.missing)} 只：{'、'.join(pool.missing)}；补抓：{fetch_hint}")
+    if pool.stale:
+        notes.append(f"上次抓取失败、沿用旧数据 {len(pool.stale)} 只：{'、'.join(pool.stale)}")
+    closes = pool.closes.loc[:cutoff]
+    halted = [s for s in tickers if s not in pool.missing and s not in pool.stale
+              and pd.isna(closes[s].iloc[-1]) and closes[s].notna().any()]
+    if halted:
+        notes.append(f"截止日没有收盘价（停牌或数据滞后）{len(halted)} 只：{'、'.join(halted)}")
+    if pool.frozen:
+        listed = "、".join(f"{s}（{since} 之后）" for s, since in pool.frozen.items())
+        notes.append(f"连续无成交且价格未变（停牌或 Yahoo 停更，请核对）{len(pool.frozen)} 只：{listed}")
+    index_last = index_close.dropna().loc[:args.as_of].index[-1:]
+    if not len(index_last) or index_last[0] != cutoff:
+        shown = index_last[0].date() if len(index_last) else "无"
+        notes.append(f"指数收盘截至 {shown}，与宽度截止日 {cutoff.date()} 不一致")
+    return closes, index_close, notes
+
+
+def read_index_close(path: str | Path) -> pd.Series:
+    return pd.read_csv(path, index_col=0, parse_dates=True).iloc[:, 0].astype(float)
 
 
 def load_prices(args: argparse.Namespace, tickers: list[str],
@@ -265,8 +308,7 @@ def load_prices(args: argparse.Namespace, tickers: list[str],
         px = pd.read_csv(args.prices_file, index_col=0, parse_dates=True)
         index_close = None
         if args.index_file:
-            idx = pd.read_csv(args.index_file, index_col=0, parse_dates=True)
-            index_close = idx.iloc[:, 0].astype(float)
+            index_close = read_index_close(args.index_file)
         return px.astype(float), index_close
     import yfinance as yf  # network path only
 
@@ -291,6 +333,7 @@ def render_markdown(result: dict) -> str:
         f"{result['thresholds']['capitulation']:.0f}；历史极限 {RATIO_FLOOR} | "
         f"{result['thresholds']['floor']:.0f}；宽度牛市确认 +{RATIO_BULL_CONFIRM} | "
         f"+{result['thresholds']['bull_confirm']:.0f}",
+        *(f"- 数据提示：{note}" for note in result.get("data_notes", [])),
         "",
         f"## 状态判定：{result['state']} — {result['state_label']}",
         "",
@@ -341,7 +384,8 @@ def render_markdown(result: dict) -> str:
 
 def run(argv: list[str] | None = None) -> str:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--preset", choices=sorted(PRESETS))
+    parser.add_argument("--preset", type=str.lower, choices=sorted(PRESETS),
+                        help="registered index; reads the shared caches by default")
     parser.add_argument("--tickers-file", help="text file, one ticker per line, # comments")
     parser.add_argument("--index-symbol", help="benchmark symbol for index-level reads")
     parser.add_argument("--label", help="label used in headings/report names")
@@ -350,12 +394,22 @@ def run(argv: list[str] | None = None) -> str:
     parser.add_argument("--lookback", type=int, default=252)
     parser.add_argument("--prices-file", help="offline wide CSV of closes (Date + tickers)")
     parser.add_argument("--index-file", help="offline CSV: date,close for the index")
-    parser.add_argument("--cache-dir", help="write the daily breadth series CSV here")
+    parser.add_argument("--online", action="store_true",
+                        help="with --preset: download from yfinance instead of the caches")
+    parser.add_argument("--min-coverage", type=float, default=daily_bars.MIN_COVERAGE,
+                        help="share of members needed on the breadth cutoff date (cache mode)")
+    parser.add_argument("--cache-dir", nargs="?", const=str(cache_paths.nhnl_dir()),
+                        help="write the daily breadth series CSV; without a value, "
+                             "to nhnl/ in the shared cache root")
     parser.add_argument("--format", choices=["markdown", "json"], default="markdown")
     args = parser.parse_args(argv)
 
     tickers, index_symbol, label = load_universe(args)
-    px, index_close = load_prices(args, tickers, index_symbol)
+    data_notes = None
+    if args.preset and not (args.prices_file or args.online):
+        px, index_close, data_notes = load_cached_prices(args, tickers)
+    else:
+        px, index_close = load_prices(args, tickers, index_symbol)
     if args.as_of:
         px = px.loc[:args.as_of]
         if index_close is not None:
@@ -426,6 +480,9 @@ def run(argv: list[str] | None = None) -> str:
         "double_helix": [str(d.date()) for d in
                          double_helix_crossings(valid["daily_nhnl"], valid["nl"])],
     }
+
+    if data_notes is not None:
+        result["data_notes"] = data_notes
 
     if index_close is not None and len(index_close):
         close = index_close.dropna()

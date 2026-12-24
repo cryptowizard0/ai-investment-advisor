@@ -9,6 +9,7 @@
       "scope_note": "",
       "cyclical_earnings": false,
       "nhnl_preset": "ndx",
+      "constituents_file": "monitor-nhnl-bottom/assets/ndx-constituents.txt",
       "valuation_code": "NDX",
       "yahoo_symbol": "^NDX"
     },
@@ -21,6 +22,7 @@
       "scope_note": "只代表半导体行业，不代表大盘",
       "cyclical_earnings": true,
       "nhnl_preset": "sox",
+      "constituents_file": "monitor-nhnl-bottom/assets/sox-constituents.txt",
       "valuation_code": "SOX",
       "yahoo_symbol": "^SOX"
     },
@@ -32,7 +34,8 @@
       "nominal_constituents": 500,
       "scope_note": "",
       "cyclical_earnings": false,
-      "nhnl_preset": null,
+      "nhnl_preset": "spx",
+      "constituents_file": "monitor-nhnl-bottom/assets/spx-constituents.txt",
       "valuation_code": "SPX",
       "yahoo_symbol": "^GSPC"
     },
@@ -44,7 +47,8 @@
       "nominal_constituents": 50,
       "scope_note": "只代表科创板核心科技板块，不代表A股全市场",
       "cyclical_earnings": false,
-      "nhnl_preset": null,
+      "nhnl_preset": "000688",
+      "constituents_file": "monitor-nhnl-bottom/assets/000688-constituents.txt",
       "valuation_code": "000688",
       "yahoo_symbol": "000688.SS"
     },
@@ -57,7 +61,8 @@
       "nominal_constituents": 100,
       "scope_note": "只代表创业板核心成长板块，不代表A股全市场",
       "cyclical_earnings": false,
-      "nhnl_preset": null,
+      "nhnl_preset": "399006",
+      "constituents_file": "monitor-nhnl-bottom/assets/399006-constituents.txt",
       "valuation_code": "399006",
       "yahoo_symbol": "399006.SZ"
     },
@@ -67,10 +72,11 @@
       "name": "恒生科技指数",
       "type": "板块",
       "market": "HK",
-      "nominal_constituents": 30,
+      "nominal_constituents": 50,
       "scope_note": "只代表港股核心科技板块，不代表港股全市场",
       "cyclical_earnings": false,
-      "nhnl_preset": null,
+      "nhnl_preset": "hstech",
+      "constituents_file": "monitor-nhnl-bottom/assets/hstech-constituents.txt",
       "valuation_code": "HSTECH",
       "yahoo_symbol": "HSTECH.HK"
     }

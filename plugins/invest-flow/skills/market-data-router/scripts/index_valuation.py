@@ -6,7 +6,7 @@ valuation multiples (TTM P/E, P/B) from the cache this script maintains and
 rank them with ``windowed_percentile`` so the same series, date and window
 always give the same percentile in every report.
 
-Cache layout (default ``output/cache/market-data/index-valuation/``):
+Cache layout (``index-valuation/`` under the shared root, see ``cache_paths``):
 
     {CODE}-pe.csv      date,pe
     {CODE}-pb.csv      date,pb
@@ -37,9 +37,15 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import cache_paths  # noqa: E402
+
 MIN_OBSERVATIONS = 20
 DAYS_PER_YEAR = 365.25
-DEFAULT_CACHE_DIR = Path("output/cache/market-data/index-valuation")
+DEFAULT_CACHE_DIR = cache_paths.index_valuation_dir()
 DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y")
 
 STOCKCHECK_URL = "https://www.getstockcheck.com/en/index/{symbol}/"
