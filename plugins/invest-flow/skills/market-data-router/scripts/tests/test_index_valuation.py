@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -154,6 +157,85 @@ class StockCheckTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 iv.store(cache, "SOX", "pe", series, source="b", caliber="整体法",
                          frequency="周度", url=None)
+
+
+class RefreshTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name)
+        patcher = mock.patch.object(iv.time, "sleep")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def page(self, end: str = "2026-01-02", **metrics) -> str:
+        chart = {"dates": ["2025-12-26", end], "pe": [19.0, 20.0], "pb": [2.9, 3.0], **metrics}
+        return f"{iv.STOCKCHECK_MARKER}{json.dumps({'20Y': chart})};"
+
+    def refresh(self, page: str | Exception, *codes: str, days: int = 0, **options):
+        self.fetch = mock.Mock(side_effect=page if isinstance(page, Exception) else None,
+                               return_value=page)
+        now = datetime.now(timezone.utc) + timedelta(days=days)
+        return iv.refresh(codes or ("SOX",), self.cache, fetch=self.fetch, now=now, **options)
+
+    def test_every_registered_index_has_a_source(self) -> None:
+        registry = json.loads((Path(iv.__file__).resolve().parents[2] / "monitor-market-regime" /
+                               "assets" / "index-registry.json").read_text(encoding="utf-8"))
+        self.assertEqual({e["valuation_code"] for e in registry["indices"]},
+                         set(iv.STOCKCHECK_SYMBOLS))
+
+    def test_asked_again_after_seven_days_however_old_the_data(self) -> None:
+        self.assertEqual(self.refresh(self.page()).updated, ["SOX"])  # ends long ago
+        self.assertEqual(self.refresh(self.page(), days=6).skipped, ["SOX"])
+        self.fetch.assert_not_called()
+        self.assertEqual(self.refresh(self.page(), days=7).updated, ["SOX"])
+        self.assertEqual(self.refresh(self.page(), force=True).updated, ["SOX"])
+
+    def test_weekly_job_that_starts_slightly_early_is_not_skipped(self) -> None:
+        info = {"updated_at": "2026-12-16T08:03:00+00:00"}
+        self.assertTrue(iv.is_due(info, datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)))
+        self.assertFalse(iv.is_due(info, datetime(2026, 12, 22, 23, 0, tzinfo=timezone.utc)))
+
+    def test_failure_keeps_the_data_and_is_retried_next_time(self) -> None:
+        self.refresh(self.page())
+        before = {p.name: p.read_bytes() for p in self.cache.iterdir()}
+        for page, reason in ((RuntimeError("no route"), "RuntimeError: no route"),
+                             ("<html>", "no __SSG_CHART__"),
+                             (self.page(end="2025-12-27"), "最新日期倒退"),
+                             (self.page(pe=[None, None], pb=[None, None]), "返回为空")):
+            with self.subTest(reason=reason):
+                result = self.refresh(page, "SOX", days=7)
+                self.assertIn(reason, "；".join(result.stale["SOX"]))
+                self.assertEqual({p.name: p.read_bytes() for p in self.cache.iterdir()}, before)
+        self.assertEqual(self.refresh(self.page(), days=7).updated, ["SOX"])
+
+    def test_one_missing_metric_does_not_hold_back_the_other(self) -> None:
+        result = self.refresh(self.page(pb=[None, None]))
+        self.assertEqual(result.stale, {"SOX": ["P/B 返回为空"]})
+        self.assertTrue((self.cache / "SOX-pe.csv").exists())
+        self.assertEqual(self.refresh(self.page()).updated, ["SOX"])  # P/B is still due
+
+    def test_self_built_series_is_left_alone(self) -> None:
+        own = weekly(date(2026, 1, 2), [30.0])
+        iv.store(self.cache, "SOX", "pe", own, source="自建", caliber="整体法",
+                 frequency="周度", url=None)
+        self.assertEqual(self.refresh(self.page()).updated, ["SOX"])  # P/B only
+        self.assertIn("整体法", self.refresh(self.page(), days=7).stale["SOX"][0])
+        self.assertEqual(iv.load_series(self.cache / "SOX-pe.csv").values, [30.0])
+
+    def test_fetch_command_always_asks_and_reports_failures(self) -> None:
+        argv = ["fetch", "--code", "sox", "--code", "NDX", "--cache-dir", str(self.cache)]
+        for broken, expected in ((None, 0), ("SOX.GI", 1)):
+            def fetch(symbol: str) -> str:
+                if symbol == broken:
+                    raise RuntimeError("no route")
+                return self.page()
+            out, err = io.StringIO(), io.StringIO()
+            with (mock.patch.object(iv, "fetch_stockcheck_html", fetch),
+                  contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+                self.assertEqual(iv.main(argv), expected)
+            self.assertIn("NDX pb: 2 obs 2025-12-26 -> 2026-01-02", out.getvalue())
+            self.assertEqual("SOX: 抓取出错" in err.getvalue(), bool(broken))
 
 
 class SharedWriteTests(unittest.TestCase):

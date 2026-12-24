@@ -42,6 +42,7 @@ description: "Create, verify, and update stock-index bull/bear market cycle tabl
 python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --code {CODE}
 ```
 
+- 要连同估值和成分股一起刷新时，改用 `python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --code {CODE}`；它不会重算 `{CODE}-cycles.json`，仍需执行第 3 步。
 - 报告里的价格来源照抄 `index_closes.py show --code {CODE}` 的输出。
 - 未登记的指数才自行下载：未经混源的日频 EOD 收盘序列；更新现有表时至少覆盖最后一个已确认峰/谷至截止日。
 - 对拆分、指数重定基或异常零值做检查。不得把 ETF 价格与指数价格拼接。

@@ -50,10 +50,8 @@ description: "Elder-style NH-NL breadth state machine for major-bottom detection
 先完整阅读 `references/methodology.md`，再运行：
 
 ```bash
-# 刷新成分股日线池（多个指数重叠的股票只抓一次）
-python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py fetch --code SOX
-# 刷新指数收盘
-python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --code SOX
+# 刷新指数收盘和成分股日线（重叠的股票只抓一次；估值 7 天内已抓取会跳过）
+python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --code SOX
 # 从日线池和指数收盘缓存计算宽度
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py \
   --preset sox --cache-dir --format markdown

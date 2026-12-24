@@ -31,6 +31,14 @@ description: "Read-only index market-regime synthesis (只适用于指数，不�
 
 ### 第 1 步：读取固定缓存与子报告
 
+先刷新数据，不要另写抓数脚本（退出码非 0 时按输出处理过期或落后的数据）：
+
+```bash
+python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --code {CODE}   # 全部指数用 --all
+```
+
+它只更新下表的指数收盘和估值，以及计算宽度要用的成分股日线；周期 JSON 和每日宽度仍需分别用 `calculate_cycles.py`、`build_nhnl.py` 重算。
+
 | 数据 | 固定位置 | 来源 |
 |---|---|---|
 | 指数收盘 | `output/cache/market-data/index-cycle/{CODE}-close.csv` | `market-data-router/scripts/index_closes.py fetch --code {CODE}` |

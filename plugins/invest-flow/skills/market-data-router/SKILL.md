@@ -78,6 +78,21 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 
 指数监控的缓存（`daily-bars/`、`index-cycle/`、`nhnl/`、`index-valuation/`）默认在 `output/cache/market-data/`。设置环境变量 `INVESTFLOW_CACHE_DIR` 后，脚本改用该目录，多个 worktree 可共用一份。规则只写在 `scripts/cache_paths.py`。各 skill 文档里写死的 `output/cache/market-data/...` 路径参数此时也要换成该目录。
 
+## 一键刷新指数数据
+
+```bash
+python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --all
+python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --code SOX --code NDX
+```
+
+- 依次刷新指数收盘、成分股日线、估值，只负责数据，不重算 `{CODE}-cycles.json` 和宽度，也不生成报告。某一项抓取失败时保留旧数据，其余照常刷新。
+- 估值距上次抓取不足 7 天时跳过，`--force` 强制重抓。判断依据是 meta 里的 `updated_at`，不是最新观测日期。
+- 终端只输出汇总：成功和失败数、各指数的数据截止日、需要处理的问题（每类最多 5 条）。全部明细和提示追加到缓存目录下的 `refresh-index-data.log`。
+- 估值后标“超过 14 天”表示供应商本身没有更新，不影响退出码。
+- 退出码：`0` 全部正常；`1` 有失败、过期、落后或覆盖率不足；`2` 另一个刷新任务正在写同一目录，本次中止，已刷新的部分保留。
+
+下面三个脚本可单独运行，用于只刷新某一类数据、离线查看（`show`）或换源。
+
 ## 成分股日线池（共用数据层）
 
 6 个已登记指数的成分股日线由 `scripts/daily_bars.py` 维护，`monitor-nhnl-bottom` 只读。
@@ -107,13 +122,14 @@ description: "稳定金融数据源路由与降级策略。美股优先，分钟
 `monitor-index-cycle` 与 `monitor-index-valuation` 的指数级估值序列（TTM P/E、P/B）统一由 `scripts/index_valuation.py` 维护，两个 skill 只读缓存、不各自找源，分位也只用这里的同一个定义。
 
 - 缓存：`output/cache/market-data/index-valuation/{CODE}-pe.csv`、`{CODE}-pb.csv`（`date,value`）+ `{CODE}.meta.json`（数据源、口径、频率、起止日、更新时间）。
-- 取数：`python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX --code SPX`（StockCheck 指数页周度 P/E 与 P/B，增量合并，新值覆盖供应商修订）。纳指统一用 NDX；Nasdaq Composite 没有可用的指数级估值序列。
-- 登记自建或 A 股序列：`... index_valuation.py import --code SOX --metric pe --file <csv> --value-column pe --source "自建整体法" --caliber "整体法（Σ市值 ÷ Σ净利润）"`；同一缓存文件不允许混入不同口径，脚本会拒绝，需先把旧文件移开。
+- 取数：`python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code 000688`（StockCheck 指数页周度 P/E 与 P/B，覆盖 6 个已登记指数；增量合并，新值覆盖供应商修订）。`fetch` 每次都抓；7 天内跳过只在一键刷新里生效。返回为空、最新日期倒退或口径不同时不写入，退出码 `1`。纳指统一用 NDX；Nasdaq Composite 没有可用的指数级估值序列。
+- 登记自建序列：`... index_valuation.py import --code SOX --metric pe --file <csv> --value-column pe --source "自建整体法" --caliber "整体法（Σ市值 ÷ Σ净利润）"`；同一缓存文件不允许混入不同口径，脚本会拒绝，需先把旧文件移开。
 - 速查：`... index_valuation.py show --code SOX --code NDX --metric pe,pb --years 5,10`。
 - 分位定义（`windowed_percentile`）：窗口内**严格低于**该值的观测占比 × 100；窗口按日历年从截止日回溯（`0` = 全样本）；窗口内少于 20 个观测不给分位；序列短于窗口时标签写"YYYY 年以来"。
 
 ## 资源
 
+- `scripts/refresh_index_data.py`：一键刷新指数收盘、成分股日线和估值
 - `scripts/fetch_market_data.py`：主脚本，输出统一 JSON 格式
 - `scripts/daily_bars.py`：成分股日线池（fetch / show）、清单读取、宽度截止日判断
 - `scripts/index_closes.py`：指数收盘价缓存（fetch / show）与各数据源接口

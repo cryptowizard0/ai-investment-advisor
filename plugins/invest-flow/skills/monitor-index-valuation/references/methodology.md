@@ -91,9 +91,10 @@
 | 市场 | 来源 | 进缓存方式 | 备注 |
 |---|---|---|---|
 | 美股 SOX / NDX / SPX | StockCheck 指数页周度 P/E 与 P/B(SOX 2012 起,NDX 2008 起,SPX 2006 起) | `index_valuation.py fetch --code …` | 口径为"供应商指数级,聚合公式未公开";与自建 SOX 整体法比值中位数约 0.98 |
+| 科创50 / 创业板指 / 恒生科技 | StockCheck 指数页周度 P/E 与 P/B(000688 2020 起,399006 2010 起,HSTECH 2020 起) | `index_valuation.py fetch --code …` | 口径同上;需要整体法时改用下方“A 股指数(整体法)”的来源,不能混在同一文件 |
 | 美股 SOX(整体法) | 自建管道 `output/cache/market-data/sox-pe-20260721/` | `index_valuation.py import … --caliber 整体法` | 覆盖到最新一周时优先于供应商序列;不能与供应商序列混在同一文件 |
 | 纳指 | **统一用 NDX**(纳斯达克 100) | 同上 | Nasdaq Composite 无可用指数级估值序列,不再作为纳指估值口径 |
-| A 股指数 | 东方财富 Choice(首选)、中证指数官方、理杏仁「市值加权」、乐咕乐股 | 导出 `date,pe` 后 `index_valuation.py import` | 理杏仁默认窗口对年轻指数≈上市以来,需在报告标注实际窗口 |
+| A 股指数(整体法) | 东方财富 Choice(首选)、中证指数官方、理杏仁「市值加权」、乐咕乐股 | 导出 `date,pe` 后 `index_valuation.py import` | 理杏仁默认窗口对年轻指数≈上市以来,需在报告标注实际窗口 |
 | 其他美股指数 | 优先指数级整体口径源 | `import` | worldperatio/GuruFocus/Siblis 各口径不同,选一个并全程一致;避免混入 ETF 口径 |
 
 > 联网取数按 skill 的 Web Research Routing:优先 Firecrawl skill,失败再回退会话内 web 工具。

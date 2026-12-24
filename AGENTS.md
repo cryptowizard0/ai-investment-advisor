@@ -111,6 +111,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/research-stock/scripts/orchestrator.py` - multi-agent orchestration entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.py` - market data router entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/cache_paths.py` - single rule for the index cache location (`INVESTFLOW_CACHE_DIR`, default `output/cache/market-data`)
+- `plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py` - one command (`--all` / `--code`) that refreshes index closes, constituent daily bars and valuations (skipped within 7 days of the last fetch unless `--force`); short terminal summary, details in `refresh-index-data.log`, non-zero exit on failed or stale data; does not rebuild cycles, breadth or reports
 - `plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py` - shared pool of constituent daily bars (`fetch`, `show`): each security once per refresh, whole-file replacement, stale marking on failed fetches, refresh lock, and the coverage-based breadth cutoff
 - `plugins/invest-flow/skills/market-data-router/scripts/index_closes.py` - shared daily closes of the registered indices (`fetch`, `show`): one source per index from `close_source` in the registry, full-history replacement only after an overlap check against the old file, stale/lagging report through the exit code
 - `plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py` - shared index valuation series cache (StockCheck weekly P/E + P/B fetch, self-built series import, show) and the single percentile definition (strictly-below share, trailing calendar-year window, >=20 observations) used by monitor-index-cycle and monitor-index-valuation
@@ -155,6 +156,7 @@ python -m unittest \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_daily_bars.py \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_closes.py \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_valuation.py \
+  plugins/invest-flow/skills/market-data-router/scripts/tests/test_refresh_index_data.py \
   plugins/invest-flow/skills/monitor-index-valuation/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_calculate_cycles.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_valuation_alignment.py \
@@ -175,6 +177,10 @@ python plugins/invest-flow/skills/research-stock/scripts/orchestrator.py TSLA --
 
 # Generate an earnings report analysis skeleton
 python plugins/invest-flow/skills/research-earnings/scripts/generate_report.py --ticker NVDA --company "NVIDIA" --period "FY2026 Q1"
+
+# Refresh all data of the registered indices: closes, constituent daily bars, valuations
+python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --all
+python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --code SOX --code NDX
 
 # Refresh the shared index valuation cache (StockCheck weekly P/E + P/B) and check percentiles
 python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX --code SPX
@@ -277,7 +283,7 @@ Active packaged skills:
 - `monitor-us-market` - Chinese daily US market close scan with a conclusion-first summary card, hard length budget (<=300 lines), dynamic sector/theme ranking from same-day moves, threshold-based watchlist reporting, and a required new-dynamics radar for emerging themes outside the fixed pool
 - `research-stock` - orchestration across multiple analysis skills
 - `output-report-index` - explicit Markdown and HTML report index generator for `output/index.md` and `output/index.html`
-- `market-data-router` - routed market data fetch and fallback logic, plus the shared index valuation series cache (`output/cache/market-data/index-valuation/`) and percentile definition used by the index skills
+- `market-data-router` - routed market data fetch and fallback logic, one-command refresh of all index monitor data (`refresh_index_data.py`), plus the shared index valuation series cache (`output/cache/market-data/index-valuation/`) and percentile definition used by the index skills
 
 ## Orchestrator Notes
 
@@ -358,7 +364,7 @@ Primary sources used by the packaged skills:
 - Web search for current market/news context
 - Silicon Data and Ornn public GPU rental indices, via `monitor-gpu-rental/scripts/gpu_rental.py`
 - China Securities Index Co. (000688), CNINDEX (399006) and Eastmoney (HSTECH) index closes, via `market-data-router/scripts/index_closes.py`
-- StockCheck index pages (weekly index-level TTM P/E and P/B for SOX / NDX / SPX), via `market-data-router/scripts/index_valuation.py`
+- StockCheck index pages (weekly index-level TTM P/E and P/B for the six registered indices), via `market-data-router/scripts/index_valuation.py`
 
 Index caliber conventions:
 
@@ -368,6 +374,7 @@ Index caliber conventions:
 Reference cache:
 
 - `output/cache/market-data/` (index caches move to `INVESTFLOW_CACHE_DIR` when it is set)
+- `output/cache/market-data/refresh-index-data.log` - details of each `refresh_index_data.py` run
 - `output/cache/market-data/daily-bars/` - constituent daily bars (`{SYMBOL}.csv`, `_status.json`)
 - `output/cache/market-data/index-cycle/` - fixed cycle cache (`{CODE}-close.csv`, `{CODE}-cycles.json`, `_status.json` with the source of each close file)
 - `output/cache/market-data/nhnl/` - fixed NH-NL breadth cache (`nhnl_daily_{CODE}.csv`)
