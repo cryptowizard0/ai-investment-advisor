@@ -46,41 +46,67 @@ def han_count(text: str) -> int:
     return len(re.findall(r"[\u4e00-\u9fff]", text))
 
 
-def validate_notes(notes: dict[str, Any]) -> list[str]:
-    """Return every problem at once, so the agent can fix the notes in one pass."""
-    errors: list[str] = []
+class NotesChecker:
+    """Collects every problem at once, so the agent can fix the notes in one pass."""
 
-    def text(value: Any, where: str, limit: int | None = MAX_HAN) -> None:
+    def __init__(self, notes: dict[str, Any]) -> None:
+        self.notes = notes
+        self.errors: list[str] = []
+
+    def text(self, value: Any, where: str, limit: int | None = MAX_HAN) -> None:
         if not isinstance(value, str) or not value.strip():
-            errors.append(f"{where}：不能为空")
+            self.errors.append(f"{where}：不能为空")
         elif limit and han_count(value) > limit:
-            errors.append(f"{where}：{han_count(value)} 个汉字，超过 {limit} 个，细节请放 detail")
+            self.errors.append(f"{where}：{han_count(value)} 个汉字，超过 {limit} 个，细节请放 detail")
 
-    def rows(key: str, low: int, high: int) -> list[dict[str, Any]]:
-        value = notes.get(key)
+    def rows(self, key: str, low: int, high: int) -> list[dict[str, Any]]:
+        value = self.notes.get(key)
         if not isinstance(value, list) or not low <= len(value) <= high:
-            errors.append(f"{key}：需要 {low}–{high} 条")
+            self.errors.append(f"{key}：需要 {low}–{high} 条")
             return []
         bad = [i for i, row in enumerate(value, 1) if not isinstance(row, dict)]
-        errors.extend(f"{key} 第 {i} 条：必须是对象" for i in bad)
+        self.errors.extend(f"{key} 第 {i} 条：必须是对象" for i in bad)
         return [] if bad else value
 
-    def url(row: dict[str, Any], where: str) -> None:
+    def url(self, row: dict[str, Any], where: str) -> None:
         if not re.match(r"https?://\S+$", str(row.get("url", ""))):
-            errors.append(f"{where}：缺少有效的来源链接 url")
+            self.errors.append(f"{where}：缺少有效的来源链接 url")
 
-    def day(value: Any, where: str) -> None:
+    def day(self, value: Any, where: str) -> None:
         try:
-            date.fromisoformat(str(value))
+            gr.parse_day(value)
         except ValueError:
-            errors.append(f"{where}：日期要写成 YYYY-MM-DD")
+            self.errors.append(f"{where}：日期要写成 YYYY-MM-DD")
 
+    def points(self) -> None:
+        for i, row in enumerate(self.rows("points", 3, 5), 1):
+            self.text(row.get("text"), f"points 第 {i} 条")
+            if row.get("detail"):
+                self.text(row["detail"], f"points 第 {i} 条 detail", 300)
+
+    def watch(self) -> None:
+        watch = self.notes.get("watch")
+        if not isinstance(watch, list) or len(watch) != 3:
+            self.errors.append("watch：需要正好 3 条")
+            return
+        for i, item in enumerate(watch, 1):
+            self.text(item, f"watch 第 {i} 条")
+
+    def sources_and_missing(self) -> None:
+        for i, row in enumerate(self.rows("sources", 0, 12) if "sources" in self.notes else [], 1):
+            self.text(row.get("title"), f"sources 第 {i} 条", None)
+            self.url(row, f"sources 第 {i} 条")
+        missing = self.notes.get("missing", [])
+        if not isinstance(missing, list) or not all(isinstance(m, str) for m in missing):
+            self.errors.append("missing：必须是文字列表")
+
+
+def validate_notes(notes: dict[str, Any]) -> list[str]:
+    check = NotesChecker(notes)
+    errors, text, rows, url, day = check.errors, check.text, check.rows, check.url, check.day
     day(notes.get("analysis_date"), "analysis_date")
     text(notes.get("headline"), "headline")
-    for i, row in enumerate(rows("points", 3, 5), 1):
-        text(row.get("text"), f"points 第 {i} 条")
-        if row.get("detail"):
-            text(row["detail"], f"points 第 {i} 条 detail", 300)
+    check.points()
     for i, row in enumerate(rows("verdicts", 1, 4), 1):
         where = f"verdicts 第 {i} 条"
         for key in ("target", "range", "reason", "up_if", "down_if"):
@@ -95,12 +121,7 @@ def validate_notes(notes: dict[str, Any]) -> list[str]:
             errors.append(f"{where} light：只能是 {'、'.join(LIGHTS)}")
         day(row.get("date"), where)
         url(row, where)
-    watch = notes.get("watch")
-    if not isinstance(watch, list) or len(watch) != 3:
-        errors.append("watch：需要正好 3 条")
-    else:
-        for i, item in enumerate(watch, 1):
-            text(item, f"watch 第 {i} 条")
+    check.watch()
     for i, row in enumerate(rows("quotes", 0, 12) if "quotes" in notes else [], 1):
         where = f"quotes 第 {i} 条"
         text(row.get("basis"), where)
@@ -109,21 +130,16 @@ def validate_notes(notes: dict[str, Any]) -> list[str]:
             errors.append(f"{where} price：必须是数字")
         day(row.get("date"), where)
         url(row, where)
-    for i, row in enumerate(rows("sources", 0, 12) if "sources" in notes else [], 1):
-        text(row.get("title"), f"sources 第 {i} 条", None)
-        url(row, f"sources 第 {i} 条")
-    missing = notes.get("missing", [])
-    if not isinstance(missing, list) or not all(isinstance(m, str) for m in missing):
-        errors.append("missing：必须是文字列表")
+    check.sources_and_missing()
     return errors
 
 
-def previous_views(out_dir: Path, analysis_date: str) -> tuple[str | None, dict[str, str]]:
+def previous_views(out_dir: Path, analysis_date: str, prefix: str = PREFIX) -> tuple[str | None, dict[str, str]]:
     """Views from the newest snapshot of an earlier day (highest revision wins)."""
     best: tuple[str, int] | None = None
     views: dict[str, str] = {}
-    for path in out_dir.glob(f"{PREFIX}-*.json"):
-        match = re.fullmatch(rf"{PREFIX}-(\d{{4}}-\d\d-\d\d)(?:\((\d+)\))?", path.stem)
+    for path in out_dir.glob(f"{prefix}-*.json"):
+        match = re.fullmatch(rf"{prefix}-(\d{{4}}-\d\d-\d\d)(?:\((\d+)\))?", path.stem)
         if not match or match[1] >= analysis_date:
             continue
         rank = (match[1], int(match[2] or 0))
@@ -139,10 +155,10 @@ def previous_views(out_dir: Path, analysis_date: str) -> tuple[str | None, dict[
     return (best[0] if best else None), views
 
 
-def view_change(view: str, previous: str | None) -> str:
-    if previous not in VIEWS:
+def view_change(view: str, previous: str | None, views: dict[str, int] = VIEWS) -> str:
+    if previous not in views:
         return "首次"
-    delta = VIEWS[view] - VIEWS[previous]
+    delta = views[view] - views[previous]
     return "上调" if delta > 0 else "下调" if delta < 0 else "不变"
 
 

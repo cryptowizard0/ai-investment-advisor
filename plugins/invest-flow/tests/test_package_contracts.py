@@ -20,6 +20,7 @@ EXPECTED_SKILLS = {
     "chain-alpha-company-discovery",
     "chain-alpha-company-verification",
     "market-data-router",
+    "monitor-ai-capex",
     "monitor-ai-infrastructure",
     "monitor-chain-alpha-delivery",
     "monitor-gold",

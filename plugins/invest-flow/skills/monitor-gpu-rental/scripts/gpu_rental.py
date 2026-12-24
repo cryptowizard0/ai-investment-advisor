@@ -70,6 +70,13 @@ def check_price(value: Any, context: str) -> float:
     return price
 
 
+def parse_day(value: Any) -> date:
+    """Strict YYYY-MM-DD: fromisoformat alone also takes 20261224 and 2026-W52-4, which break text sorting."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError(f"not a YYYY-MM-DD date: {value!r}")
+    return date.fromisoformat(value)
+
+
 def parse_silicondata_page(text: str, gpu: str, url: str) -> list[Reading]:
     """Read the one daily table on a GPU's own page.
 
