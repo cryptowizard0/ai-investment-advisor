@@ -174,7 +174,8 @@ class CliTests(unittest.TestCase):
 
     def test_registered_indices_are_available_as_presets(self) -> None:
         self.assertEqual({p["label"] for p in bn.PRESETS.values()},
-                         {"SOX", "NDX", "SPX", "000688", "399006", "HSTECH"})
+                         {"SOX", "NDX", "SPX", "DJI", "000688", "399006", "000300",
+                          "HSTECH", "HSI", "N225"})
 
     def test_ndx_preset_loaded_with_constituents(self) -> None:
         preset = bn.PRESETS["ndx"]

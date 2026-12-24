@@ -23,7 +23,7 @@
 | 名义成分 20–99 只 | 另加「宽度样本小，单只股票影响大」提示，与类型无关 |
 | 名义成分 < 20 只 | 报错退出 |
 | ETF（如 `SOXX`、`QQQ`、`SPY`、`588000`） | 报错退出，提示改用对应指数代码 |
-| 个股（`known_stocks` 与 6 个已登记指数成分清单的并集） | 报错退出，提示改用 `research-*` 或 `chain-alpha-position-plan` |
+| 个股（`known_stocks` 与已登记指数成分清单的并集） | 报错退出，提示改用 `research-*` 或 `chain-alpha-position-plan` |
 | 未登记代码 | 报错退出，提示先登记到 `assets/index-registry.json` |
 
 别名大小写不敏感，统一映射到标准代码（如 `STAR50` → `000688`、`纳指` → `NDX`、`^SOX` → `SOX`）。缺宽度数据的登记指数仍可运行，宽度栏显示「无数据」，不判冲突。

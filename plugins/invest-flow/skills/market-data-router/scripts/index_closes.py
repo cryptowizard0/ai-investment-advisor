@@ -274,11 +274,25 @@ def download_with_retries(entry: dict, fetch: Callable[[dict], pd.Series] = down
     return raw, reason
 
 
+# Registry ``market`` field -> key in ``daily_bars.MARKETS``. Needed for non-US
+# indices whose Yahoo symbol carries no suffix (such as ^HSI and ^N225).
+MARKET_SUFFIX = {"US": "", "CN": "SS", "HK": "HK", "JP": "T"}
+
+
+def market_key(entry: dict) -> str:
+    """Market key in ``daily_bars.MARKETS`` for trading-hours cutoff."""
+    market = str(entry.get("market") or "").strip().upper()
+    if market:
+        if market not in MARKET_SUFFIX:
+            raise ValueError(f"{entry.get('code')}: 未知市场 {market!r}")
+        return MARKET_SUFFIX[market]
+    return entry["yahoo_symbol"].partition(".")[2]
+
+
 def clean_closes(raw: pd.Series, entry: dict, now: datetime) -> pd.Series:
     """Keep finished weekday sessions with a usable close, in date order."""
     raw = raw[pd.DatetimeIndex(raw.index).dayofweek < 5]  # no source has real weekend closes
-    market = entry["yahoo_symbol"].partition(".")[2]
-    return daily_bars.clean_sessions(raw.to_frame("close"), market, now)["close"].round(DECIMALS)
+    return daily_bars.clean_sessions(raw.to_frame("close"), market_key(entry), now)["close"].round(DECIMALS)
 
 
 def lag(entry: dict, last: pd.Timestamp, root: Path | None = None,

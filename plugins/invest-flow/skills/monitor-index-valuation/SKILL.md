@@ -46,7 +46,7 @@ description: "Use when you need an index valuation price-sensitivity table — h
 ### 2) 取当前值与历史分布（共用缓存）
 - 估值序列统一从共用缓存读取，不在会话中临时找源：`output/cache/market-data/index-valuation/{CODE}-pe.csv`（及 `-pb.csv`）+ `{CODE}.meta.json`（数据源、口径、频率、截止日）。
 - 缓存由 `market-data-router` 的共用脚本维护：
-  - 6 个已登记指数（SOX / NDX / SPX / 000688 / 399006 / HSTECH，StockCheck 周度 P/E 与 P/B）：`python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX`
+  - 10 个已登记指数（SOX / NDX / SPX / DJI / 000688 / 399006 / 000300 / HSTECH / HSI 为 StockCheck 周度 P/E 与 P/B；N225 为日经官方日度市值加权 PER 与 PBR）：`python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code SOX --code NDX`
   - 自建整体法序列或其他来源的指数序列：`... index_valuation.py import --code SOX --metric pe --file sox_pe_weekly_full.csv --value-column pe --source "自建整体法" --caliber "整体法（Σ市值 ÷ Σ净利润）"`；同一文件不允许混入不同口径，脚本会拒绝。
   - 要同时刷新收盘和成分股时用 `python plugins/invest-flow/skills/market-data-router/scripts/refresh_index_data.py --code SOX`，估值 7 天内已抓取会跳过。
   - 速查当前分位：`... index_valuation.py show --code SOX --metric pe,pb`

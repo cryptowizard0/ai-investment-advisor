@@ -134,13 +134,25 @@ class RegistryScopeTests(unittest.TestCase):
         self.assertEqual(br.resolve_index("创业板指")["code"], "399006")
         self.assertEqual(br.resolve_index("HSTECH")["code"], "HSTECH")
         self.assertEqual(br.resolve_index("恒生科技")["code"], "HSTECH")
+        self.assertEqual(br.resolve_index("道指")["code"], "DJI")
+        self.assertEqual(br.resolve_index("^DJI")["code"], "DJI")
+        self.assertEqual(br.resolve_index("沪深300")["code"], "000300")
+        self.assertEqual(br.resolve_index("CSI300")["code"], "000300")
+        self.assertEqual(br.resolve_index("恒指")["code"], "HSI")
+        self.assertEqual(br.resolve_index("^HSI")["code"], "HSI")
+        self.assertEqual(br.resolve_index("日经225")["code"], "N225")
+        self.assertEqual(br.resolve_index("^N225")["code"], "N225")
 
     def test_market_field_overrides_caret_symbol_heuristic(self) -> None:
         self.assertFalse(br.is_us_market_index({"code": "HSTECH", "market": "HK", "yahoo_symbol": "^HSTECH"}))
         self.assertFalse(br.is_us_market_index(br.resolve_index("HSTECH")))
         self.assertFalse(br.is_us_market_index(br.resolve_index("399006")))
+        self.assertFalse(br.is_us_market_index(br.resolve_index("000300")))
+        self.assertFalse(br.is_us_market_index(br.resolve_index("HSI")))
+        self.assertFalse(br.is_us_market_index(br.resolve_index("N225")))
         self.assertTrue(br.is_us_market_index(br.resolve_index("NDX")))
         self.assertTrue(br.is_us_market_index(br.resolve_index("SPX")))
+        self.assertTrue(br.is_us_market_index(br.resolve_index("DJI")))
 
     def test_sector_and_industry_add_scope_and_small_sample_warnings(self) -> None:
         sox = br.resolve_index("SOX")
@@ -195,7 +207,10 @@ class RegistryScopeTests(unittest.TestCase):
         self.assertIn("20", str(ctx.exception))
 
     def test_etf_redirects_to_index(self) -> None:
-        for etf, target in (("SOXX", "SOX"), ("qqq", "NDX"), ("SPY", "SPX"), ("588000", "000688")):
+        for etf, target in (
+            ("SOXX", "SOX"), ("qqq", "NDX"), ("SPY", "SPX"), ("DIA", "DJI"),
+            ("588000", "000688"), ("510300", "000300"), ("2800.HK", "HSI"), ("1321.T", "N225"),
+        ):
             with self.subTest(etf=etf):
                 with self.assertRaises(br.ScopeError) as ctx:
                     br.resolve_index(etf)

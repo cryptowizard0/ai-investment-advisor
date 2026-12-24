@@ -182,7 +182,7 @@ class RefreshTests(unittest.TestCase):
         registry = json.loads((Path(iv.__file__).resolve().parents[2] / "monitor-market-regime" /
                                "assets" / "index-registry.json").read_text(encoding="utf-8"))
         self.assertEqual({e["valuation_code"] for e in registry["indices"]},
-                         set(iv.STOCKCHECK_SYMBOLS))
+                         set(iv.KNOWN_CODES))
 
     def test_asked_again_after_seven_days_however_old_the_data(self) -> None:
         self.assertEqual(self.refresh(self.page()).updated, ["SOX"])  # ends long ago
@@ -236,6 +236,55 @@ class RefreshTests(unittest.TestCase):
                 self.assertEqual(iv.main(argv), expected)
             self.assertIn("NDX pb: 2 obs 2025-12-26 -> 2026-01-02", out.getvalue())
             self.assertEqual("SOX: 抓取出错" in err.getvalue(), bool(broken))
+
+
+class NikkeiValuationTests(unittest.TestCase):
+    HTML = (
+        "<table><tbody>"
+        "<tr><!--daily_changing--><td>Dec/22/2026</td><!--daily_changing--><td>15.50</td><td>18.79</td></tr>"
+        "<tr><!--daily_changing--><td>Dec/23/2026</td><!--daily_changing--><td>15.40</td><td>18.54</td></tr>"
+        "<tr><!--daily_changing--><td>Dec/24/2026</td><!--daily_changing--><td>-</td><td>-</td></tr>"
+        "</tbody></table>"
+    )
+
+    def test_parse_nikkei_valuation_uses_market_cap_column_and_skips_dashes(self) -> None:
+        parsed = iv.parse_nikkei_valuation(self.HTML)
+        self.assertEqual(parsed.dates, [date(2026, 12, 22), date(2026, 12, 23)])
+        self.assertEqual(parsed.values, [15.50, 15.40])
+
+    def test_nikkei_refresh_initial_then_incremental(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(iv.time, "sleep"):
+            cache = Path(tmp)
+            asked: list[tuple[str, int, int]] = []
+
+            def fake_month(metric_list: str, year: int, month: int) -> str:
+                asked.append((metric_list, year, month))
+                if (year, month) == (2026, 12):
+                    return self.HTML
+                return (
+                    f"<tr><td>{date(year, month, 1).strftime('%b/%d/%Y')}</td>"
+                    f"<td>{'15.0' if metric_list == 'per' else '1.8'}</td><td>20.0</td></tr>"
+                )
+
+            now = datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc)
+            res = iv.refresh(["N225"], cache, fetch_nikkei=fake_month, now=now)
+            self.assertEqual(res.updated, ["N225"])
+            self.assertEqual(res.stale, {})
+            meta = iv.read_meta(iv.meta_path(cache, "N225"))
+            self.assertEqual(meta["metrics"]["pe"]["source"], "Nikkei Indexes")
+            self.assertEqual(meta["metrics"]["pe"]["end"], "2026-12-23")
+            self.assertEqual(meta["metrics"]["pe"]["frequency"], "日度")
+            self.assertGreater(len(asked), 200)  # 11+ years x 2 metrics
+
+            asked.clear()
+            later = datetime(2027, 1, 5, 8, 0, tzinfo=timezone.utc)
+            res2 = iv.refresh(["N225"], cache, fetch_nikkei=fake_month, now=later)
+            self.assertEqual(res2.updated, ["N225"])
+            # Incremental: only Dec 2026 and Jan 2027 for each metric
+            self.assertEqual(
+                sorted(asked),
+                [("pbr", 2026, 12), ("pbr", 2027, 1), ("per", 2026, 12), ("per", 2027, 1)],
+            )
 
 
 class SharedWriteTests(unittest.TestCase):

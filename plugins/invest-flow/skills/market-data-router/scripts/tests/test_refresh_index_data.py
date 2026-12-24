@@ -57,6 +57,13 @@ class RefreshAllTests(unittest.TestCase):
                 raise RuntimeError("no route")
             return symbol
 
+        def nikkei_series(metric: str, months: list[tuple[int, int]], fetch_month) -> iv.Series:
+            key = f"N225:{metric}"
+            self.asked.append(key)
+            if "N225" in self.broken or key in self.broken:
+                raise RuntimeError("no route")
+            return series
+
         for patcher in (
                 mock.patch.object(ic.time, "sleep"),  # the shared time module
                 mock.patch.object(ic, "MAX_SILENT_DAYS", 10**6),  # the CLI uses today's date
@@ -66,7 +73,8 @@ class RefreshAllTests(unittest.TestCase):
                     **db.refresh.__kwdefaults__, "now": NOW, "download": bars}),
                 mock.patch.object(iv, "fetch_stockcheck_html", page),
                 mock.patch.object(iv, "parse_stockcheck",
-                                  lambda html: {"pe": series, "pb": series})):
+                                  lambda html: {"pe": series, "pb": series}),
+                mock.patch.object(iv, "_fetch_nikkei_series", nikkei_series)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -90,7 +98,11 @@ class RefreshAllTests(unittest.TestCase):
         members = {s for entry in ENTRIES.values() for s in db.constituents(entry)}
         self.assertEqual({p.stem for p in cache_paths.daily_bars_dir(self.root).glob("*.csv")},
                          members)
-        self.assertEqual(len(self.asked), len(members) + len(ENTRIES))  # nothing asked twice
+        expected_val_calls = sum(
+            len(iv.STOCKCHECK_METRICS) if e["valuation_code"] in iv.NIKKEI_CODES else 1
+            for e in ENTRIES.values()
+        )
+        self.assertEqual(len(self.asked), len(members) + expected_val_calls)  # nothing asked twice
         self.assertIn("SOX：收盘 2026-12-23，日线 2026-12-23，估值 2026-12-11", text)
 
     def test_only_the_wanted_index_is_refreshed(self) -> None:
