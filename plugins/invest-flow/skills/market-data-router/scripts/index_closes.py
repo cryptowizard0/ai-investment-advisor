@@ -218,14 +218,15 @@ class RefreshResult:
 
 def refresh(entries: Iterable[dict], root: Path | None = None, *,
             fetch: Callable[[dict], pd.Series] = download, replace: bool = False,
-            now: datetime | None = None) -> RefreshResult:
+            now: datetime | None = None, locked: bool = False) -> RefreshResult:
     """Fetch each index and replace its file when the new history is sound.
 
     ``replace`` skips the comparison with the old file, for a deliberate change
-    of source. An empty result never replaces anything.
+    of source. An empty result never replaces anything. ``locked`` means the
+    caller already holds the refresh lock of ``root``.
     """
     result = RefreshResult()
-    with refresh_lock(root):
+    with refresh_lock(root, held=locked):
         status = load_status(root)
         for entry in entries:
             code = entry["code"]

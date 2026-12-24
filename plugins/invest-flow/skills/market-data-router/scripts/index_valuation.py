@@ -267,6 +267,16 @@ def meta_path(cache_dir: Path, code: str) -> Path:
     return cache_dir / f"{code.upper()}.meta.json"
 
 
+def read_meta(path: Path) -> dict:
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{path}: invalid JSON: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise ValueError(f"{path}: not a JSON object")
+    return meta
+
+
 def meta_for_series_file(path: Path) -> dict | None:
     """Metadata next to a cache file named ``{CODE}-{metric}.csv`` (None if absent)."""
     stem = path.stem
@@ -276,13 +286,13 @@ def meta_for_series_file(path: Path) -> dict | None:
     candidate = path.with_name(f"{code}.meta.json")
     if not candidate.exists():
         return None
-    return json.loads(candidate.read_text(encoding="utf-8"))
+    return read_meta(candidate)
 
 
 def update_meta(cache_dir: Path, code: str, metric: str, series: Series, *,
                 source: str, caliber: str, frequency: str, url: str | None = None) -> dict:
     path = meta_path(cache_dir, code)
-    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    meta = read_meta(path) if path.exists() else {}
     meta["code"] = code.upper()
     metrics = meta.setdefault("metrics", {})
     metrics[metric.lower()] = {
@@ -406,19 +416,24 @@ def is_due(info: dict, now: datetime) -> bool:
 def refresh(codes: Iterable[str], cache_dir: Path, *, force: bool = False,
             symbols: dict[str, str] | None = None,
             fetch: Callable[[str], str] | None = None,
-            now: datetime | None = None) -> RefreshResult:
+            now: datetime | None = None, locked: bool = False) -> RefreshResult:
     """Fetch P/E and P/B of each index unless that was done within the last week.
 
     A series that cannot be refreshed keeps its file and its old ``updated_at``,
-    so the next run tries again.
+    so the next run tries again. Unreadable metadata only fails its own index.
+    ``locked`` means the caller already holds the refresh lock of ``cache_dir``.
     """
     symbols, fetch = symbols or STOCKCHECK_SYMBOLS, fetch or fetch_stockcheck_html
     now = now or datetime.now(timezone.utc)
     result = RefreshResult()
-    with cache_paths.refresh_lock(cache_dir):  # storing is read-then-write
+    with cache_paths.refresh_lock(cache_dir, held=locked):  # storing is read-then-write
         for code in dict.fromkeys(c.upper() for c in codes):
-            due = [m for m in STOCKCHECK_METRICS
-                   if force or is_due(metric_info(cache_dir, code, m), now)]
+            try:
+                infos = {m: metric_info(cache_dir, code, m) for m in STOCKCHECK_METRICS}
+            except ValueError as exc:
+                result.stale[code] = [f"元数据无法读取：{exc}"]
+                continue
+            due = [m for m, info in infos.items() if force or is_due(info, now)]
             if not due:
                 result.skipped.append(code)
                 continue

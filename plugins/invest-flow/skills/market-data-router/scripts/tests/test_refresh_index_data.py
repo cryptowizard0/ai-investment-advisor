@@ -37,7 +37,13 @@ class RefreshAllTests(unittest.TestCase):
         self.broken: set[str] = set()  # symbols, index codes or StockCheck symbols
         series = iv.Series([date(2026, 12, 4), date(2026, 12, 11)], [20.0, 21.0])
 
+        self.offline: str | None = None  # every bar download raises this
+        self.during_bars = lambda: None
+
         def bars(wanted: list[str], start: str) -> dict[str, pd.DataFrame]:
+            self.during_bars()
+            if self.offline:
+                raise RuntimeError(self.offline)
             print("vendor noise", file=sys.stderr)
             self.asked += wanted
             return {s: frame() for s in wanted if s not in self.broken}
@@ -123,7 +129,29 @@ class RefreshAllTests(unittest.TestCase):
         self.assertEqual(text.count("缺文件"), rid.MAX_LISTED)
         self.assertIn(f"另有 {len(members) - rid.MAX_LISTED} 条", text)
         for symbol in members:
-            self.assertIn(f"缺文件 {symbol}\n", self.log())
+            self.assertIn(f"缺文件 {symbol}：返回为空\n", self.log())
+
+    def test_the_log_says_why_a_first_download_failed(self) -> None:
+        self.offline = "HTTP 429"
+        code, text = self.run_cli("--code", "SOX")
+        self.assertEqual(code, 1)
+        for symbol in db.constituents(ENTRIES["SOX"]):
+            self.assertIn(f"缺文件 {symbol}：抓取出错：RuntimeError: HTTP 429\n", self.log())
+
+    def test_damaged_valuation_metadata_only_fails_its_own_index(self) -> None:
+        self.run_cli("--code", "SOX", "--code", "NDX")
+        meta = iv.meta_path(cache_paths.index_valuation_dir(self.root), "SOX")
+        for damaged in (meta.read_text(encoding="utf-8")[:20], "[]"):
+            meta.write_text(damaged, encoding="utf-8")
+            for options in ([], ["--force"]):
+                with self.subTest(damaged=damaged, options=options):
+                    code, text = self.run_cli("--code", "SOX", "--code", "NDX", *options)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"估值 [SOX] 元数据无法读取：{meta}", text)
+                    self.assertIn("SOX：收盘 2026-12-23，日线 2026-12-23，估值 无法读取", text)
+                    self.assertIn("NDX：收盘 2026-12-23，日线 2026-12-23，估值 2026-12-11", text)
+                    self.assertIn("更新 1 个" if options else "跳过 1 个", text.split("估值：")[1])
+                    self.assertEqual(meta.read_text(encoding="utf-8"), damaged)
 
     def test_valuations_are_skipped_within_a_week_unless_forced(self) -> None:
         self.run_cli("--code", "SOX")
@@ -139,6 +167,24 @@ class RefreshAllTests(unittest.TestCase):
                 code, text = self.run_cli("--code", "SOX")
                 self.assertEqual(code, 2)
                 self.assertIn("another refresh", text)
+                self.assertEqual(self.asked, [])
+                self.assertFalse(cache_paths.index_close_path("SOX", self.root).exists())
+
+    def test_no_other_refresh_gets_in_before_the_end(self) -> None:
+        taken = []
+
+        def intrude() -> None:
+            for path in (self.root, cache_paths.index_valuation_dir(self.root)):
+                with self.assertRaises(cache_paths.RefreshLocked), cache_paths.refresh_lock(path):
+                    pass
+                taken.append(path)
+
+        self.during_bars = intrude
+        code, text = self.run_cli("--code", "SOX")
+        self.assertEqual((code, len(taken)), (0, 2), text)
+        for path in taken:  # free again afterwards
+            with cache_paths.refresh_lock(path):
+                pass
 
     def test_shared_directory_comes_from_the_environment(self) -> None:
         with (mock.patch.dict("os.environ", {cache_paths.CACHE_DIR_ENV: str(self.root)}),

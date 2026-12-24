@@ -181,17 +181,18 @@ class RefreshResult:
 
 def refresh(symbols: Iterable[str], root: Path | None = None, *,
             start: str = DEFAULT_START, download: Downloader = download_yahoo,
-            now: datetime | None = None) -> RefreshResult:
+            now: datetime | None = None, locked: bool = False) -> RefreshResult:
     """Fetch each distinct symbol and replace its file when the data is sound.
 
     Symbols missing from a batch are retried once. Batches never mix markets.
+    ``locked`` means the caller already holds the refresh lock of ``root``.
     """
     by_market: dict[str, list[str]] = {}
     for symbol in dict.fromkeys(symbols):
         by_market.setdefault(market_of(symbol), []).append(symbol)
 
     result = RefreshResult()
-    with refresh_lock(root):
+    with refresh_lock(root, held=locked):
         status = load_status(root)
         status_path = cache_paths.daily_bars_dir(root) / STATUS_NAME
         for members in by_market.values():
@@ -365,7 +366,11 @@ def report_index(entry: dict, root: Path | None = None) -> IndexReport:
     report = IndexReport(
         f"{entry['code']}: {len(members)} 只，截止日 {day or '无'}，"
         f"缺文件 {len(pool.missing)}，过期 {len(pool.stale)}，无成交 {len(pool.frozen)}", day)
-    report.problems += [f"缺文件 {symbol}" for symbol in pool.missing]
+    status = load_status(root)
+    for symbol in pool.missing:
+        failed = status.get(symbol, {})
+        reason = failed.get("reason") if failed.get("status") == "stale" else None
+        report.problems.append(f"缺文件 {symbol}" + (f"：{reason}" if reason else ""))
     report.problems += [
         f"过期 {symbol}：{reason}（保留至 {pool.closes[symbol].last_valid_index().date()}）"
         for symbol, reason in pool.stale.items()]

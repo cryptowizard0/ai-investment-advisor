@@ -77,7 +77,7 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.p
 
 - 记录峰谷当日的指数级 TTM P/E；起始值、结束值和历史比较必须同源同口径。
 - 无日频观测时可在极短区间内按价格比例估算，但必须标记 `≈`、写明公式与“盈利不变”假设。
-- P/E 序列统一取共用缓存 `output/cache/market-data/index-valuation/{CODE}-pe.csv`（`date,pe`，口径与截止日见同目录 `{CODE}.meta.json`），不在会话中临时找源；缓存缺失或过期时先运行 `python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code {CODE}`（SOX / NDX / SPX），其他指数用该脚本的 `import` 子命令登记。
+- P/E 序列统一取共用缓存 `output/cache/market-data/index-valuation/{CODE}-pe.csv`（`date,pe`，口径与截止日见同目录 `{CODE}.meta.json`），不在会话中临时找源；缓存缺失或过期时先运行 `python plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py fetch --code {CODE}`（6 个已登记指数：SOX / NDX / SPX / 000688 / 399006 / HSTECH）。其他指数或自建序列用该脚本的 `import` 子命令登记；同一文件不能混入不同口径，脚本会拒绝。
 - 分位定义与 `monitor-index-valuation` 共用（`index_valuation.windowed_percentile`：窗口内严格低于该值的占比、按日历年回溯、少于 20 个观测不给分位），同一序列、同一日期、同为 10 年窗口时两边分位相同。
 - 用拆分脚本填"估值变化 / 隐含盈利变化 / 类型"三列，并给出当前反弹（牛市待确认）的估值格：
 

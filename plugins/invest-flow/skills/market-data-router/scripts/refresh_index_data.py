@@ -9,8 +9,11 @@ data; cycles, breadth and reports are built by the monitor skills.
 The terminal gets a short summary. Every problem and notice, and whatever the
 vendor libraries print, is appended to ``{cache root}/refresh-index-data.log``.
 
+The cache stays locked for the whole run, so no other refresh can get in between
+two steps.
+
 Exit codes: 0 = all data in order; 1 = something failed, is stale or is behind;
-2 = another refresh is writing to the same cache, so this one stopped.
+2 = another refresh is writing to the same cache, so this one fetched nothing.
 """
 
 from __future__ import annotations
@@ -46,7 +49,10 @@ def run_step(title: str, log: TextIO, step: Callable[[], T]) -> T:
 
 
 def valuation_cell(code: str, cache_dir: Path, today: date) -> str:
-    end = index_valuation.metric_info(cache_dir, code, "pe").get("end")
+    try:
+        end = index_valuation.metric_info(cache_dir, code, "pe").get("end")
+    except ValueError:  # the refresh has already listed it as a problem
+        return "无法读取"
     if not end:
         return "无"
     old = (today - date.fromisoformat(end)).days > VALUATION_OLD_DAYS
@@ -63,14 +69,15 @@ def print_problems(problems: Problems) -> None:
 
 
 def refresh_all(entries: list[dict], root: Path, log: TextIO, *, force: bool = False) -> int:
+    """Refresh and report; the caller holds the locks of ``root`` and its valuations."""
     symbols = [s for entry in entries for s in daily_bars.constituents(entry)]
     valuation_dir = cache_paths.index_valuation_dir(root)
 
-    closes = run_step(CLOSES, log, lambda: index_closes.refresh(entries, root))
+    closes = run_step(CLOSES, log, lambda: index_closes.refresh(entries, root, locked=True))
     bars = run_step(f"{BARS}（{len(set(symbols))} 只）", log,
-                    lambda: daily_bars.refresh(symbols, root))
+                    lambda: daily_bars.refresh(symbols, root, locked=True))
     valuation = run_step(VALUATION, log, lambda: index_valuation.refresh(
-        [entry["valuation_code"] for entry in entries], valuation_dir, force=force))
+        [entry["valuation_code"] for entry in entries], valuation_dir, force=force, locked=True))
 
     counts = [f"{CLOSES}：更新 {len(closes.updated)} 个，失败 {len(closes.stale)} 个",
               f"{BARS}：更新 {len(bars.updated)} 只，失败 {len(bars.stale)} 只",
@@ -123,7 +130,10 @@ def main(argv: list[str] | None = None) -> int:
         log.write(f"\n==== {datetime.now().astimezone().isoformat(timespec='seconds')} "
                   f"{' '.join(entry['code'] for entry in entries)}\n")
         try:
-            code = refresh_all(entries, root, log, force=args.force)
+            # Both directories, because index_valuation.py locks only its own.
+            with (cache_paths.refresh_lock(root),
+                  cache_paths.refresh_lock(cache_paths.index_valuation_dir(root))):
+                code = refresh_all(entries, root, log, force=args.force)
         except cache_paths.RefreshLocked as exc:
             log.write(f"error: {exc}\n")
             print(f"error: {exc}", file=sys.stderr)
