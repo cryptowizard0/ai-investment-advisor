@@ -1,8 +1,11 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
@@ -169,6 +172,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(result["recent_weeks"]), 8)
             self.assertTrue((tmp_path / "cache" / "nhnl_daily_TEST.csv").exists())
 
+    def test_registered_indices_are_available_as_presets(self) -> None:
+        self.assertEqual({p["label"] for p in bn.PRESETS.values()},
+                         {"SOX", "NDX", "SPX", "000688", "399006", "HSTECH"})
+
     def test_ndx_preset_loaded_with_constituents(self) -> None:
         preset = bn.PRESETS["ndx"]
         self.assertEqual(preset["index"], "^NDX")
@@ -177,6 +184,122 @@ class CliTests(unittest.TestCase):
         self.assertIn("NVDA", preset["tickers"])
         self.assertIn("AAPL", preset["tickers"])
         self.assertEqual(len(preset["tickers"]), len(set(preset["tickers"])))
+
+
+class CachedPresetTests(unittest.TestCase):
+    """--preset reads the shared pool; no test here touches the network."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        patcher = mock.patch.dict(os.environ, {"INVESTFLOW_CACHE_DIR": str(self.root)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.members = bn.PRESETS["sox"]["tickers"]
+        idx = pd.bdate_range(end="2026-12-22", periods=320)
+        self.prices = pd.DataFrame(
+            {s: [100 + (day * (n + 3)) % 37 for day in range(320)]
+             for n, s in enumerate(self.members)}, index=idx, dtype=float)
+        self.store(self.prices)
+        self.index_file = self.root / "index-cycle" / "SOX-close.csv"
+        self.index_file.parent.mkdir()
+        self.index_close = self.prices.mean(axis=1).rename("close")
+        self.index_close.to_csv(self.index_file, index_label="date")
+
+    def store(self, prices: pd.DataFrame) -> None:
+        bn.daily_bars.refresh(
+            list(prices), self.root, now=datetime(2026, 12, 24, 12, tzinfo=timezone.utc),
+            download=lambda wanted, start: {
+                s: pd.DataFrame({"close": prices[s], "volume": 1.0}) for s in wanted})
+
+    def run_json(self, *extra: str) -> dict:
+        return json.loads(bn.run(["--preset", "sox", "--format", "json", *extra]))
+
+    def test_cache_and_offline_modes_give_the_same_result(self) -> None:
+        self.prices.to_csv(self.root / "wide.csv")
+        cached = self.run_json()
+        self.assertEqual(cached.pop("data_notes"), [])
+        self.assertEqual(cached, self.run_json("--prices-file", str(self.root / "wide.csv"),
+                                               "--index-file", str(self.index_file)))
+
+    def test_index_close_alone_does_not_advance_the_cutoff(self) -> None:
+        day = pd.Timestamp("2026-12-23")
+        prices = self.prices.copy()
+        prices.loc[day] = float("nan")
+        prices.loc[day, self.members[0]] = 101.0
+        self.store(prices)
+        self.index_close.loc[day] = 120.0
+        self.index_close.to_csv(self.index_file, index_label="date")
+        result = self.run_json()
+        self.assertEqual(result["asof"], "2026-12-22")
+        self.assertEqual(result["n_eligible"], len(self.members))
+        self.assertTrue(any("覆盖率不足" in note for note in result["data_notes"]))
+        self.assertAlmostEqual(result["index"]["close"], self.index_close.loc["2026-12-22"])
+        self.assertTrue(any("2026-12-23" in note and "截断" in note
+                            for note in result["data_notes"]))
+
+    def test_index_prices_after_the_cutoff_change_nothing(self) -> None:
+        expected = self.run_json()
+        for day in pd.bdate_range("2026-12-23", periods=3):
+            self.index_close.loc[day] = self.index_close.iloc[-1] * 2
+        self.index_close.to_csv(self.index_file, index_label="date")
+        result = self.run_json()
+        self.assertEqual(result["index"], expected["index"])
+        self.assertEqual(result["state"], expected["state"])
+
+    def test_stray_date_of_one_member_is_removed(self) -> None:
+        expected = self.run_json()
+        prices = self.prices.copy()
+        prices.loc[pd.Timestamp("2026-11-21")] = float("nan")  # a Saturday
+        prices.loc[pd.Timestamp("2026-11-21"), self.members[0]] = 101.0
+        self.store(prices.sort_index())
+        result = self.run_json()
+        self.assertEqual(result["n_eligible"], expected["n_eligible"])
+        self.assertEqual(result["state"], expected["state"])
+        self.assertTrue(any("2026-11-21" in note for note in result["data_notes"]))
+
+    def test_members_lost_to_gaps_are_reported(self) -> None:
+        prices = self.prices.copy()
+        prices.iloc[-20, :12] = float("nan")
+        self.store(prices)
+        result = self.run_json()
+        self.assertEqual(result["n_eligible"], len(self.members) - 12)
+        note = next(n for n in result["data_notes"] if "中间缺数据" in n)
+        self.assertIn("12 只", note)
+        self.assertIn(self.members[0], note)
+
+    def test_past_gaps_that_shrank_the_sample_are_reported(self) -> None:
+        prices = self.prices.copy()
+        prices.iloc[10, :12] = float("nan")  # out of the final window again
+        self.store(prices)
+        result = self.run_json()
+        self.assertEqual(result["n_eligible"], len(self.members))
+        self.assertTrue(any("历史" in n and "12 只" in n for n in result["data_notes"]))
+
+    def test_empty_pool_and_missing_index_close_fail_loudly(self) -> None:
+        self.index_file.unlink()
+        with self.assertRaisesRegex(SystemExit, "缺少指数收盘"):
+            self.run_json()
+        with mock.patch.dict(os.environ, {"INVESTFLOW_CACHE_DIR": str(self.root / "empty")}):
+            with self.assertRaisesRegex(SystemExit, "daily_bars.py fetch --code SOX"):
+                self.run_json()
+
+    def test_unreadable_list_only_breaks_its_own_preset(self) -> None:
+        with mock.patch.object(bn.daily_bars, "constituents",
+                               side_effect=lambda e: ["NVDA"] if e["code"] != "SOX"
+                               else (_ for _ in ()).throw(FileNotFoundError("sox list"))):
+            presets, errors = bn.load_presets()
+        self.assertEqual(set(errors), {"sox"})
+        self.assertIn("ndx", presets)
+        with mock.patch.multiple(bn, PRESETS=presets, PRESET_ERRORS=errors):
+            with self.assertRaisesRegex(SystemExit, "sox list"):
+                self.run_json()
+
+    def test_bare_cache_dir_writes_to_the_shared_root(self) -> None:
+        self.run_json("--cache-dir")
+        self.assertTrue((self.root / "nhnl" / "nhnl_daily_SOX.csv").exists())
 
 
 if __name__ == "__main__":

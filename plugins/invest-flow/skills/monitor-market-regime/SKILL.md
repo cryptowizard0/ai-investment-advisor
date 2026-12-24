@@ -35,9 +35,10 @@ description: "Read-only index market-regime synthesis (只适用于指数，不�
 |---|---|---|
 | 指数收盘 | `output/cache/market-data/index-cycle/{CODE}-close.csv` | `monitor-index-cycle` 第 2 步 |
 | 周期 JSON | `output/cache/market-data/index-cycle/{CODE}-cycles.json` | `calculate_cycles.py --format json` |
-| 每日宽度 | `output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv` | `build_nhnl.py --cache-dir output/cache/market-data/nhnl` |
+| 每日宽度 | `output/cache/market-data/nhnl/nhnl_daily_{CODE}.csv` | `build_nhnl.py --preset {code} --cache-dir` |
 | 估值序列 | `output/cache/market-data/index-valuation/{VAL_CODE}-pe.csv` | `market-data-router/scripts/index_valuation.py` 共用缓存 |
 
+- 设置了 `INVESTFLOW_CACHE_DIR` 时，上表的 `output/cache/market-data` 换成该目录（也可用 `--cache-root` 指定）。
 - 宽度状态通过 `monitor-nhnl-bottom/scripts/render_nhnl_html.py` 的 `parse_report()` 读取同周 `monitor-nhnl-bottom-{CODE}-*.md`，同时保留脚本状态与人工复核状态。
 - 检查新鲜度：cycle 需等于最新完整交易日；nhnl 需与 cycle 在同一 ISO 周（否则标「过期」且不判冲突）；估值距 cycle 截止日超过 14 天标「过期」但仍展示。
 - 缺宽度数据的登记指数允许继续运行，宽度栏写「无数据」，不判冲突。

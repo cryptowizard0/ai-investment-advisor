@@ -1,0 +1,54 @@
+# Hang Seng TECH Index / 恒生科技 (HSTECH) constituents: 50 securities
+# Effective: 2026-12-07 (expanded from 30 to 50; 20 added, none removed)
+# Verified: 2026-12-24, HSIL factsheet of 2026-11-30 (30 members) plus the 20 inclusions in HSIL Index Flash 2026-11-23
+# Source: https://www.hsi.com.hk/static/uploads/contents/en/dl_centre/factsheets/hsteche.pdf ; https://www.hsi.com.hk/content/dam/wpb/hsil/en_hk/index_flash/content/20261123T000000.pdf
+0020.HK
+0100.HK
+0148.HK
+0241.HK
+0285.HK
+0300.HK
+0522.HK
+0700.HK
+0981.HK
+0992.HK
+1024.HK
+1211.HK
+1347.HK
+1698.HK
+1729.HK
+1810.HK
+1888.HK
+2015.HK
+2018.HK
+2382.HK
+2475.HK
+2476.HK
+2513.HK
+2525.HK
+2577.HK
+2706.HK
+3308.HK
+3317.HK
+3690.HK
+3750.HK
+3896.HK
+6082.HK
+6618.HK
+6690.HK
+6809.HK
+6869.HK
+9618.HK
+9626.HK
+9660.HK
+9678.HK
+9698.HK
+9863.HK
+9866.HK
+9868.HK
+9880.HK
+9888.HK
+9903.HK
+9961.HK
+9988.HK
+9999.HK

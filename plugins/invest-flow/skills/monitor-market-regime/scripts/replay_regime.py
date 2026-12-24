@@ -85,6 +85,8 @@ def _load_or_fetch_live(
     code = entry["code"]
     preset_name = entry.get("nhnl_preset")
     if not preset_name or preset_name not in bn.PRESETS:
+        if preset_name in bn.PRESET_ERRORS:
+            raise ValueError(bn.PRESET_ERRORS[preset_name])
         raise ValueError(f"{code} 没有内置 NH-NL 成分预设，请使用 --breadth-file 或 --prices-file 离线模式。")
     tickers = bn.PRESETS[preset_name]["tickers"]
     symbol = entry["yahoo_symbol"]
@@ -98,6 +100,11 @@ def _load_or_fetch_live(
         index_series = _load_index_series_csv(index_cache)
     else:
         index_series = _download_closes(symbol, cycle_start.isoformat(), end_plus)
+        if index_series.empty:
+            raise ValueError(
+                f"{code}：Yahoo 没有 {symbol} 的历史收盘，请使用 --index-file 加 "
+                "--breadth-file 或 --prices-file 离线模式。"
+            )
         if index_cache:
             index_cache.parent.mkdir(parents=True, exist_ok=True)
             index_series.rename("close").to_csv(index_cache, index_label="date")

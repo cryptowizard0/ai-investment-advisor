@@ -1,0 +1,55 @@
+# STAR 50 / 科创50 (000688) constituents: 50 securities
+# Effective: 2026-12-14 (quarterly review, implemented after the 2026-12-11 close)
+# Verified: 2026-12-24, CSI weight file of 2026-11-30 plus the 5-in / 5-out December review equals this list
+# Source: https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/closeweight/000688closeweight.xls ; https://www.cls.cn/detail/2546872
+# Note: 2026-12-14 added 688172, 688200, 688313, 688783, 688825; removed 688169, 688213, 688220, 688599, 689009
+688002.SS
+688008.SS
+688009.SS
+688012.SS
+688027.SS
+688036.SS
+688041.SS
+688047.SS
+688072.SS
+688082.SS
+688099.SS
+688111.SS
+688120.SS
+688122.SS
+688126.SS
+688172.SS
+688183.SS
+688187.SS
+688188.SS
+688200.SS
+688223.SS
+688249.SS
+688256.SS
+688271.SS
+688303.SS
+688313.SS
+688347.SS
+688361.SS
+688375.SS
+688396.SS
+688469.SS
+688472.SS
+688498.SS
+688506.SS
+688521.SS
+688525.SS
+688568.SS
+688578.SS
+688629.SS
+688702.SS
+688728.SS
+688729.SS
+688775.SS
+688777.SS
+688783.SS
+688795.SS
+688802.SS
+688820.SS
+688825.SS
+688981.SS

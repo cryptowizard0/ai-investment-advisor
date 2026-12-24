@@ -36,12 +36,13 @@ for _path in (CYCLE_SCRIPTS_DIR, NHNL_SCRIPTS_DIR, VALUATION_SCRIPTS_DIR):
 
 import build_nhnl as bn  # noqa: E402
 import calculate_cycles as cc  # noqa: E402
+import cache_paths  # noqa: E402
 import index_valuation as iv  # noqa: E402
 import render_nhnl_html as rnh  # noqa: E402
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY_PATH = SKILL_ROOT / "assets" / "index-registry.json"
-DEFAULT_CACHE_ROOT = Path("output/cache/market-data")
+DEFAULT_CACHE_ROOT = cache_paths.cache_root()
 DEFAULT_MONITOR_DIR = Path("output/monitor")
 DEFAULT_VALUATION_YEARS = 10
 VALUATION_MAX_STALE_DAYS = 14
@@ -232,8 +233,7 @@ def resolve_index(raw_code: str, registry: dict[str, Any] | None = None) -> dict
         s.strip().casefold()
         for s in (
             *reg.get("known_stocks", []),
-            *bn.SOX_UNIVERSE,
-            *bn.NDX_UNIVERSE,
+            *(ticker for preset in bn.PRESETS.values() for ticker in preset["tickers"]),
         )
     }
     if folded in stock_set:

@@ -110,13 +110,15 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `CLAUDE.md` - Claude Code memory entry that imports this file via `@AGENTS.md`
 - `plugins/invest-flow/skills/research-stock/scripts/orchestrator.py` - multi-agent orchestration entrypoint
 - `plugins/invest-flow/skills/market-data-router/scripts/fetch_market_data.py` - market data router entrypoint
+- `plugins/invest-flow/skills/market-data-router/scripts/cache_paths.py` - single rule for the index cache location (`INVESTFLOW_CACHE_DIR`, default `output/cache/market-data`)
+- `plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py` - shared pool of constituent daily bars (`fetch`, `show`): each security once per refresh, whole-file replacement, stale marking on failed fetches, refresh lock, and the coverage-based breadth cutoff
 - `plugins/invest-flow/skills/market-data-router/scripts/index_valuation.py` - shared index valuation series cache (StockCheck weekly P/E + P/B fetch, self-built series import, show) and the single percentile definition (strictly-below share, trailing calendar-year window, >=20 observations) used by monitor-index-cycle and monitor-index-valuation
 - `plugins/invest-flow/skills/research-earnings/scripts/generate_report.py` - earnings report analysis skeleton generator
 - `plugins/invest-flow/skills/monitor-index-valuation/scripts/generate_report.py` - index valuation price-sensitivity table generator (10y default percentile column from the shared cache, optional `--index-close` index-level column and second-ruler table)
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/calculate_cycles.py` - close-to-close threshold cycle detector for index bull/bear tables, with failed-rally voiding (180-day guard) and rally-pending-bull (`反弹（牛市待确认）`) / confirmed bull state lines
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py` - splits each cycle into P/E change and implied TTM earnings change (估值杀/盈利杀) and places a pending rally (`反弹（牛市待确认）`) in its valuation cell
 - `plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py` - one chart-backed HTML page per index run combining the bull and bear reports: status, position gauge, full-history log-scale bull/bear chart (optional `--prices-file` draws the real weekly line and voided-rally marks), rolling 10-year P/E percentile chart over the bull/bear bands with finished peaks/troughs marked (optional `--pe-file`; shared `index_valuation` percentile definition, turning points ranked like `pe_decompose`'s valuation cell), one-minute summary with recomputed 天数-vs-median and PE-TTM-vs-median lines (optional `--pe-file`), bull-then-bear stacked per-cycle charts, links back to both dated Markdown files
-- `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator
+- `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py` - Elder NH-NL breadth state machine (capitulation/divergence/bull-confirm) calculator; `--preset` covers the six registered indices and reads the shared pool, with offline files and `--online` as alternatives
 - `plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/render_nhnl_html.py` - concise chart-backed HTML dashboard from finished NH-NL reports + breadth CSVs (one page per report, links back to the Markdown)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/build_regime.py` - read-only index market-regime synthesis across `monitor-index-cycle`, `monitor-nhnl-bottom`, and the shared 10-year index valuation cache (registry scope gate, 27-cell conflict matrix, price ladder, Markdown/JSON output)
 - `plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_html.py` - self-contained, offline HTML dashboard for `monitor-market-regime` (status banner, scope badges, 3D reading cards, bull/bear shaded price chart with active decision lines, NH-NL breadth sub-chart, 10y valuation sub-chart, 27-cell conflict matrix highlighting the active cell, price ladder, takeaways, and links back to Markdown + sub-reports; `--report` replays the report's own data cutoffs from its `regime-inputs` marker; also writes a same-stem snapshot JSON with `conclusion.authored`)
@@ -149,6 +151,7 @@ python -m unittest \
   plugins/invest-flow/tests/test_install_script.py \
   plugins/invest-flow/skills/research-stock/scripts/tests/test_investflow_pipeline.py \
   plugins/invest-flow/skills/monitor-us-market/scripts/tests/test_create_report.py \
+  plugins/invest-flow/skills/market-data-router/scripts/tests/test_daily_bars.py \
   plugins/invest-flow/skills/market-data-router/scripts/tests/test_index_valuation.py \
   plugins/invest-flow/skills/monitor-index-valuation/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/monitor-index-cycle/scripts/tests/test_calculate_cycles.py \
@@ -190,7 +193,11 @@ python plugins/invest-flow/skills/monitor-index-cycle/scripts/pe_decompose.py --
 # Render the combined bull/bear HTML page for one index (either dated report; the sibling is found automatically)
 python plugins/invest-flow/skills/monitor-index-cycle/scripts/render_cycle_html.py --report output/monitor/monitor-index-cycle-bull-SOX-2026-12-22.md --prices-file prices.csv --pe-file pe.csv
 
-# Read the NH-NL breadth state machine for the SOX universe
+# Refresh the shared constituent daily-bar pool (each security once), or check its coverage offline
+python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py fetch --all
+python plugins/invest-flow/skills/market-data-router/scripts/daily_bars.py show --code SOX
+
+# Read the NH-NL breadth state machine for the SOX universe from the pool and the index close cache
 python plugins/invest-flow/skills/monitor-nhnl-bottom/scripts/build_nhnl.py --preset sox --format markdown
 
 # Render the NH-NL HTML dashboard from finished reports and cached breadth CSVs
@@ -255,7 +262,7 @@ Active packaged skills:
 - `research-institutional` - whale accumulation/distribution analysis
 - `monitor-index-valuation` - index valuation price-sensitivity table: ±price move -> TTM P/E (整体法 aggregate caliber preferred) -> 10-year percentile column (unified with monitor-index-cycle) read from the shared index valuation cache, optional `--index-close` benchmark price/point-level column, single-caliber consistency guardrails, and asset-appropriate second ruler (P/B for heavy-asset cyclicals; Forward P/E or P/S preferred for tech/semiconductors with P/B caveat); Nasdaq is always NDX
 - `monitor-index-cycle` - primary price-level bull/bear cycle tracker from EOD closes using close-to-close 20% reversal thresholds plus a failed-rally voiding rule (a 20% rebound that undercuts its starting trough within 180 days without beating the prior bear's starting peak is folded back into that bear; bears are never voided; validated 26/26 against a Wind SOX.GI reference table), rally-pending-bull (`反弹（牛市待确认）`) status with void line / bull-confirm line / observe date and rough outcome odds (never prematurely labeled as a bull market before confirmation), P/E-vs-implied-earnings decomposition (估值杀/盈利杀) with a valuation-reset cell used only as a probability adjustment, turning-point P/E, evidence-backed causes, explicit data cutoffs, and current-cycle handling; each dated run outputs bull/bear Markdown plus one combined chart-backed HTML page linking back to both Markdown reports
-- `monitor-nhnl-bottom` - Elder-style NH-NL breadth state machine (Sell & Sell Short ch.10; auxiliary breadth read alongside `monitor-index-cycle`) over an index/sector universe: 252-day new-high/new-low counts, universe-size-rescaled capitulation (-0.571) / floor (-0.857) / breadth bull-confirmation (+0.357) ratio thresholds, S1-S4 major-bottom checklist (capitulation spike -> zero recross -> valid bullish divergence -> low-volume retest), breadth-qualified P0-P6+PX state classification with two-sided trigger playbooks, plus index-level Impulse/value-zone/false-breakout reads; ships SOX (30-member) and NDX (101-security) presets plus offline price-file mode; every run also renders a concise chart-backed HTML dashboard (state badge, KPI tiles, price + breadth-ratio charts with thresholds, trigger cards) that links back to the full Markdown report
+- `monitor-nhnl-bottom` - Elder-style NH-NL breadth state machine (Sell & Sell Short ch.10; auxiliary breadth read alongside `monitor-index-cycle`) over an index/sector universe: 252-day new-high/new-low counts, universe-size-rescaled capitulation (-0.571) / floor (-0.857) / breadth bull-confirmation (+0.357) ratio thresholds, S1-S4 major-bottom checklist (capitulation spike -> zero recross -> valid bullish divergence -> low-volume retest), breadth-qualified P0-P6+PX state classification with two-sided trigger playbooks, plus index-level Impulse/value-zone/false-breakout reads; ships presets with dated constituent lists for all six registered indices (SOX, NDX, SPX, 000688, 399006, HSTECH) plus offline price-file mode; every run also renders a concise chart-backed HTML dashboard (state badge, KPI tiles, price + breadth-ratio charts with thresholds, trigger cards) that links back to the full Markdown report
 - `monitor-market-regime` - read-only index market-regime synthesis (indices only; rejects ETFs, stocks, unregistered codes, and <20-constituent baskets via `assets/index-registry.json`) layering over `monitor-index-cycle` (primary bull/bear state), `monitor-nhnl-bottom` (auxiliary turning-point prompts parsed via `render_nhnl_html.parse_report`), and the shared 10-year index valuation cache (display only); defines the 27-cell conflict matrix with two-week confirmation, P1 immediate exception, P5 freshness filter, pending P1 reappearance check, in-progress week handling, price-level ladder, no scoring, weekly point-in-time replay script (`scripts/replay_regime.py`), and an offline self-contained HTML dashboard (`scripts/render_regime_html.py`) linking back to the Markdown report and existing sub-reports
 - `monitor-gpu-rental` - weekly GPU rental price (算力) monitor for H100 / H200 / B200 / B300: Silicon Data as the main index cross-checked against Ornn OCPI (7-day means), a `信号打架` state that blocks one-sided calls when the two indices move in opposite directions on 2+ GPUs, leading signals, directional views compared with the previous snapshot, and a concise HTML page for non-expert readers
 - `monitor-gold` - gold bubble risk and macro signal analysis
@@ -353,7 +360,8 @@ Index caliber conventions:
 
 Reference cache:
 
-- `output/cache/market-data/`
+- `output/cache/market-data/` (index caches move to `INVESTFLOW_CACHE_DIR` when it is set)
+- `output/cache/market-data/daily-bars/` - constituent daily bars (`{SYMBOL}.csv`, `_status.json`)
 - `output/cache/market-data/index-cycle/` - fixed cycle cache (`{CODE}-close.csv`, `{CODE}-cycles.json`)
 - `output/cache/market-data/nhnl/` - fixed NH-NL breadth cache (`nhnl_daily_{CODE}.csv`)
 - `output/cache/market-data/gpu-rental/` - GPU rental index readings (`series.csv`, grows with each fetch) and weekly notes
