@@ -12,11 +12,13 @@ import argparse
 import csv
 import io
 import json
+import re
 import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -36,7 +38,6 @@ NOT_DUE = ac.NOT_DUE
 PRICE = "gold_close"  # stored with every run for context, never scored
 MONTH_CODES = "FGHJKMNQUVXZ"
 NEW_YORK = ZoneInfo("America/New_York")
-GOLD_DAYS = 366 * 10 + 60  # one download serves the 10-year percentile and the latest close
 CLOSE_HOUR = 17  # COMEX ends its session at 17:00 New York time
 
 TREASURY = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates"
@@ -45,6 +46,18 @@ CFTC_PAGE = "https://publicreporting.cftc.gov/d/72hh-3qpy"
 
 Row = dict[str, Any]
 Points = dict[date, float]
+
+# Words of trading advice, kept out of everything the website is built from. The softer
+# half also describes what funds do, so it is allowed right after naming the holder.
+ADVICE = re.compile(r"止损|止盈|清仓|满仓|空仓|抄底|期权|行权价|看涨|看跌|建议(?:买|卖|加|减|清|持|做)"
+                    r"|(?<!持)仓位|减仓|加仓|建仓|平仓|做多|做空")
+HOLDERS = re.compile(r"(?<![跟随学])(?:对冲基金|投机资金|央行)(?:的|在|正在|已经|继续|大幅|小幅|净)*(?:仓位|减仓|加仓|建仓|平仓|做多|做空)")
+
+
+def advice_in(text: str) -> str | None:
+    """The first word of trading advice; a filter for slips, not a proof that there is none."""
+    found = ADVICE.search(HOLDERS.sub("", text))
+    return found[0] if found else None
 
 
 # ------------------------------------------------------------------- sources
@@ -72,6 +85,13 @@ def parse_treasury(text: str, column: str) -> Points:
     if column not in (rows.fieldnames or []):
         raise ValueError(f"财政部 CSV 里没有 {column} 这一列")
     return {datetime.strptime(r["Date"], "%m/%d/%Y").date(): float(r[column]) for r in rows if (r[column] or "").strip()}
+
+
+def treasury_year(kind: str, column: str, year: int) -> Points:
+    """One calendar year; empty in early January, before the new year has a file."""
+    response = http_get(f"{TREASURY}/daily-treasury-rates.csv/{year}/all",
+                        {"type": kind, "field_tdr_date_value": str(year), "_format": "csv"}, missing_ok=True)
+    return {} if response is None else parse_treasury(response.text, column)
 
 
 def treasury_page(kind: str, day: date) -> str:
@@ -115,16 +135,9 @@ class Feeds:
         return self._seen[key]
 
     def treasury(self, kind: str, column: str) -> Points:
-        def load() -> Points:
-            points: Points = {}
-            for year in sorted({(self.today - timedelta(days=60)).year, self.today.year}):
-                response = http_get(f"{TREASURY}/daily-treasury-rates.csv/{year}/all",
-                                    {"type": kind, "field_tdr_date_value": str(year), "_format": "csv"},
-                                    missing_ok=True)  # early January: the new year has no file yet
-                if response is not None:
-                    points |= parse_treasury(response.text, column)
-            return points
-        return self._once((kind, column), load)
+        years = sorted({(self.today - timedelta(days=60)).year, self.today.year})
+        return self._once((kind, column), lambda: {
+            d: v for year in years for d, v in treasury_year(kind, column, year).items()})
 
     def cot(self, contract: str, years: int) -> dict[date, tuple[int, int, int]]:
         """Report day -> (open interest, Managed Money long, short)."""
@@ -147,13 +160,18 @@ class Feeds:
                 raise ValueError(f"Yahoo 没有返回 {symbol} 的收盘价")
             return {stamp.date(): round(float(value), 4) for stamp, value in history["Close"].dropna().items()
                     if finished(stamp.date(), self.now)}
-        return self._once(("yahoo", symbol), load)
+        return self._once((days, symbol), load)
 
     def index_closes(self, code: str) -> Points:
         def load() -> Points:
             path = cache_paths.index_close_path(code)
             if not path.is_file():
                 raise ValueError(f"缺少 {path}，请先运行 index_closes.py fetch --code {code}")
+            import index_closes  # needs pandas, like the Yahoo path
+
+            status = index_closes.load_status().get(code, {})
+            if status.get("status") == "stale":
+                raise ValueError(f"共享缓存最近一次更新 {code} 失败：{status.get('reason', '原因未记录')}")
             with path.open(encoding="utf-8", newline="") as handle:
                 return {date.fromisoformat(r["date"]): float(r["close"]) for r in csv.DictReader(handle)}
         return self._once(("index", code), load)
@@ -162,7 +180,7 @@ class Feeds:
 # ------------------------------------------------------------------ readings
 
 def yahoo_page(symbol: str) -> str:
-    return f"https://finance.yahoo.com/quote/{symbol.replace('=', '%3D')}/history/"
+    return f"https://finance.yahoo.com/quote/{quote(symbol)}/history/"
 
 
 def at_or_before(points: Points, day: date, slack: int) -> date:
@@ -189,8 +207,10 @@ def percentile(points: Points, years: int) -> tuple[date, float]:
     return days[-1], ranked.percentile
 
 
-def reading(value: float, asof: date, source: str, url: str) -> Row:
-    return {"value": round(value, 2) + 0.0, "asof": asof.isoformat(), "source": source.replace("-", "−"), "url": url}
+def reading(value: float, asof: date, source: str, url: str, **also: str) -> Row:
+    """``also`` names further pages the value was computed from: title=url."""
+    row = {"value": round(value, 2) + 0.0, "asof": asof.isoformat(), "source": source.replace("-", "−"), "url": url}
+    return {**row, "also": [{"title": k, "url": v} for k, v in also.items()]} if also else row
 
 
 def read_real_yield(feeds: Feeds, column: str) -> Row:
@@ -216,13 +236,14 @@ def read_mm_net_pct(feeds: Feeds, contract: str, years: int) -> Row:
 
 
 def read_gold_silver(feeds: Feeds, gold: str, silver: str) -> Row:
-    a, b = feeds.closes(gold, GOLD_DAYS), feeds.closes(silver, 30)
+    a, b = feeds.closes(gold, 30), feeds.closes(silver, 30)
     last = shared_days(a, b)[-1]
-    return reading(a[last] / b[last], last, f"Yahoo 收盘：黄金 {a[last]:,.1f} 美元，白银 {b[last]:.2f} 美元", yahoo_page(silver))
+    return reading(a[last] / b[last], last, f"Yahoo 收盘：黄金 {a[last]:,.1f} 美元，白银 {b[last]:.2f} 美元", yahoo_page(silver),
+                   金价=yahoo_page(gold))
 
 
-def read_silver_lead(feeds: Feeds, sessions: int, gold: list[str], silver: list[str]) -> Row:
-    (g, _), (s, _) = contracts(*gold, feeds.today, 1)[0], contracts(*silver, feeds.today, 1)[0]
+def read_silver_lead(feeds: Feeds, sessions: int, gold_contracts: list[str], silver_contracts: list[str]) -> Row:
+    (g, _), (s, _) = (contracts(*spec, feeds.today, 1)[0] for spec in (gold_contracts, silver_contracts))
     a, b = feeds.closes(g, 45), feeds.closes(s, 45)
     days = shared_days(a, b)
     if len(days) <= sessions:
@@ -230,30 +251,33 @@ def read_silver_lead(feeds: Feeds, sessions: int, gold: list[str], silver: list[
     last, base = days[-1], days[-1 - sessions]
     rise_gold, rise_silver = ((p[last] / p[base] - 1) * 100 for p in (a, b))
     return reading(rise_silver - rise_gold, last,
-                   f"Yahoo 收盘：{sessions} 个交易日白银 {rise_silver:+.1f}%（{s}），黄金 {rise_gold:+.1f}%（{g}）", yahoo_page(s))
+                   f"Yahoo 收盘：{sessions} 个交易日白银 {rise_silver:+.1f}%（{s}），黄金 {rise_gold:+.1f}%（{g}）", yahoo_page(s),
+                   黄金合约=yahoo_page(g))
 
 
-def read_futures_excess(feeds: Feeds, gold: list[str], column: str) -> Row:
-    (near, start), (far, end) = contracts(*gold, feeds.today, 2)
+def read_futures_excess(feeds: Feeds, gold_contracts: list[str], column: str) -> Row:
+    (near, start), (far, end) = contracts(*gold_contracts, feeds.today, 2)
     a, b = feeds.closes(near, 45), feeds.closes(far, 45)
     last = shared_days(a, b)[-1]
     rates = feeds.treasury("daily_treasury_yield_curve", column)
-    rate = rates[at_or_before(rates, last, 7)]
+    rate_day = at_or_before(rates, last, 7)
+    rate = rates[rate_day]
     premium = (b[last] / a[last] - 1) * 365 / (end - start).days * 100
     return reading(premium - rate, last,
                    f"Yahoo 收盘：{near} {a[last]:,.1f}，{far} {b[last]:,.1f}，年化溢价 {premium:.2f}%；财政部 2 个月期利率 {rate:.2f}%",
-                   yahoo_page(far))
+                   yahoo_page(far), 近月合约=yahoo_page(near), 国债利率=treasury_page("daily_treasury_yield_curve", rate_day))
 
 
 def read_gold_spx(feeds: Feeds, gold: str, index: str, years: int) -> Row:
-    a, b = feeds.closes(gold, GOLD_DAYS), feeds.index_closes(index)
+    a, b = feeds.closes(gold, 366 * years + 60), feeds.index_closes(index)
     ratio = {d: a[d] / b[d] for d in shared_days(a, b)}
     last, rank = percentile(ratio, years)
-    return reading(rank, last, f"黄金 {a[last]:,.1f} 美元 ÷ 标普 500 {b[last]:,.1f} 点 = {ratio[last]:.2f}", yahoo_page(gold))
+    return reading(rank, last, f"黄金 {a[last]:,.1f} 美元 ÷ 标普 500 {b[last]:,.1f} 点 = {ratio[last]:.2f}", yahoo_page(gold),
+                   标普500=yahoo_page("^GSPC"))
 
 
 def read_gold_close(feeds: Feeds, gold: str = "GC=F") -> Row:
-    points = feeds.closes(gold, GOLD_DAYS)
+    points = feeds.closes(gold, 30)
     last = max(points)
     return reading(points[last], last, "Yahoo 收盘：COMEX 黄金近月合约", yahoo_page(gold))
 
@@ -283,7 +307,7 @@ def collect(feeds: Feeds, indicators: list[Row], last: dict[str, Row]) -> tuple[
             failures.append(f"{spec['name']}：{exc}")
             if before is None:
                 continue
-            row = {**{k: before[k] for k in ("value", "asof", "source", "url")}, "failed": str(exc)}
+            row = {**{k: before[k] for k in ("value", "asof", "source", "url", "also") if k in before}, "failed": str(exc)}
         rows.append({"id": name, **row})
     return rows, failures
 
@@ -314,6 +338,7 @@ def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict
     now = rows_of(readings, run_date)
     for row in summary["indicators"]:
         row["failed"] = now[row["id"]].get("failed")
+        row["also"] = now[row["id"]].get("also", [])
     price = now[PRICE]
     before = rows_of(readings, summary["previous_run"]).get(PRICE) if summary["previous_run"] else None
     summary["trigger"] = price.get("trigger")
@@ -335,6 +360,8 @@ def record(args: argparse.Namespace, indicators: list[Row], readings: list[Row])
     run_date = args.date.isoformat()
     newest = max((r["run_date"] for r in readings), default="")
     trigger = (args.trigger or "").strip() or None
+    if trigger and (word := advice_in(trigger)):
+        return fail(f"--trigger 会显示在网页上，不能写「{word}」；只写发生了什么事")
     kept = readings
     if args.replace:
         if newest != run_date:
@@ -347,7 +374,9 @@ def record(args: argparse.Namespace, indicators: list[Row], readings: list[Row])
     if gap is not None and gap < INTERVAL_DAYS and not trigger:
         return fail(f"距上次例行更新不足 {INTERVAL_DAYS} 天，跳过；有重大事件时用 --trigger 写明原因", NOT_DUE)
 
-    rows, failures = collect(Feeds(args.date), indicators, rows_of(readings, newest) if newest else {})
+    # Never carry from the run being replaced: its value may be the very error to correct.
+    previous = max((r["run_date"] for r in kept), default="")
+    rows, failures = collect(Feeds(args.date), indicators, rows_of(kept, previous))
     for failure in failures:
         print(f"取数失败 {failure}", file=sys.stderr)
     if len(rows) <= len(indicators):

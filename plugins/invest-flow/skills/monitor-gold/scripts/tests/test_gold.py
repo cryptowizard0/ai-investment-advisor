@@ -14,6 +14,7 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+import check_rulers as cr  # noqa: E402
 import gold  # noqa: E402
 import render_gold as rg  # noqa: E402
 
@@ -56,7 +57,7 @@ class FakeFeeds(gold.Feeds):
 
     def closes(self, symbol: str, days: int) -> dict:
         price = {"GC=F": 3646.7, "SI=F": 42.753, "GCG27.CMX": 3646.7, "GCJ27.CMX": 3676.5, "SIH27.CMX": 42.753}.get(symbol, 100.0)
-        return self._serve(symbol, daily(self.end, days, lambda age: price))
+        return self._serve(symbol, daily(self.end, 4000, lambda age: price))
 
     def index_closes(self, code: str) -> dict:
         return self._serve("spx", daily(self.end, 4000, lambda age: 7378.44))
@@ -86,6 +87,13 @@ class RuleTests(unittest.TestCase):
             "real_yield": 15, "real_yield_30d": 15, "mm_net_pct": 30, "gold_silver": 10,
             "silver_lead": 10, "futures_excess": 10, "gold_spx": 10})
         self.assertEqual({r["pillar"] for r in INDICATORS}, {"利率侵蚀", "多头拥挤", "白银投机", "期货溢价", "相对估值"})
+
+    def test_advice_words(self) -> None:
+        for text in ("现在就减仓到三成，跌破 3,400 清仓", "买入 4 月看跌 3300 对冲", "仓位降到三成", "建议持有", "跟随对冲基金减仓",
+                     "对冲基金仓位偏高，我们先减仓", "看涨期权"):
+            self.assertTrue(gold.advice_in(text), text)
+        for text in ("对冲基金仓位占总持仓 28.5%", "对冲基金正在减仓", "央行继续加仓黄金", "净多头持仓位于五年 67 分位", "FOMC 意外加息"):
+            self.assertIsNone(gold.advice_in(text), text)
 
     def test_zones(self) -> None:
         for score, code in ((29.9, "calm"), (30, "watch"), (59.9, "watch"), (60, "alert"), (80, "danger")):
@@ -136,6 +144,10 @@ class SourceTests(unittest.TestCase):
             path.parent.mkdir()
             path.write_text("date,close\n2026-12-23,7378.44\n2026-12-28,1\n", encoding="utf-8")
             self.assertEqual(gold.Feeds(TODAY, NIGHT).index_closes("SPX"), {date(2026, 12, 23): 7378.44})
+            status = path.with_name("_status.json")
+            status.write_text(json.dumps({"SPX": {"status": "stale", "reason": "timeout"}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "更新 SPX 失败：timeout"):
+                gold.Feeds(TODAY, NIGHT).index_closes("SPX")
 
     def test_a_source_is_asked_once(self) -> None:
         feeds, load = gold.Feeds(TODAY, NIGHT), mock.Mock(side_effect=OSError("down"))
@@ -163,11 +175,19 @@ class ReadingTests(unittest.TestCase):
             self.assertRegex(row["url"], r"^https://\S+$")
 
     def test_premium_is_net_of_the_bill_rate(self) -> None:
-        self.assertIn("年化溢价 5.06%；财政部 2 个月期利率 4.48%", self.read()["futures_excess"]["source"])
+        row = self.read()["futures_excess"]
+        self.assertIn("年化溢价 5.06%；财政部 2 个月期利率 4.48%", row["source"])
+        self.assertTrue(any("home.treasury.gov" in s["url"] for s in row["also"]))
+
+    def test_percentile_window_sets_the_download(self) -> None:
+        feeds = FakeFeeds()
+        with mock.patch.object(feeds, "closes", wraps=feeds.closes) as closes, self.assertRaisesRegex(ValueError, "不足 15 年"):
+            gold.read_gold_spx(feeds, "GC=F", "SPX", 15)
+        self.assertGreater(closes.call_args.args[1], 15 * 365)
 
     def test_silver_lead_ignores_the_roll_of_the_continuous_contract(self) -> None:
         feeds = FakeFeeds()
-        feeds._serve("SI=F", daily(feeds.end, 30, lambda age: 42.753 if age == 0 else 40.0))
+        feeds._serve("SI=F", daily(feeds.end, 4000, lambda age: 42.753 if age == 0 else 40.0))
         self.assertEqual(self.read(feeds)["silver_lead"]["value"], 0)
 
     def test_positions_rank_by_share_not_contracts(self) -> None:
@@ -244,6 +264,31 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.cli("record", "--date", DAY2, "--replace")[0], 0)
         self.assertEqual((len(self.history()), [r for r in self.history() if r.get("failed")]), (16, []))
 
+    def test_replace_never_keeps_the_reading_it_should_correct(self) -> None:
+        self.cli("record", "--date", DAY1)
+        wrong = self.history()
+        wrong[0]["value"] = 5.0
+        gold.ac.save_json(self.cache, wrong)
+        self.assertEqual(self.cli("record", "--date", DAY1, "--replace", broken=("real",))[0], 1)
+        self.assertEqual(self.history(), wrong)  # the first run has nothing earlier to carry
+        self.assertEqual(self.cli("record", "--date", DAY1, "--replace")[0], 0)
+        self.cli("record", "--date", DAY2)
+        rows = self.history()
+        rows[8]["value"] = 5.0
+        gold.ac.save_json(self.cache, rows)
+        self.assertEqual(self.cli("record", "--date", DAY2, "--replace", broken=("real",))[0], 0)
+        fixed = self.history()[8]
+        self.assertEqual((fixed["id"], fixed["value"], fixed["asof"], bool(fixed["failed"])), ("real_yield", 2.87, "2026-12-17", True))
+
+    def test_trigger_must_not_carry_advice(self) -> None:
+        code, text = self.cli("record", "--date", DAY1, "--trigger", "金价跌破 3,400，先减仓")
+        self.assertEqual((code, self.cache.exists()), (1, False))
+        self.assertIn("减仓", text)
+
+    def test_shared_cache_is_readable_by_others(self) -> None:
+        self.cli("record", "--date", DAY1)
+        self.assertEqual(self.cache.stat().st_mode & 0o777, 0o644)
+
     def test_nothing_is_recorded_when_every_source_fails(self) -> None:
         self.cli("record", "--date", DAY1)
         every = ("real", "nominal", "cftc", "spx", "GC=F", "SI=F", "GCG27.CMX", "GCJ27.CMX", "SIH27.CMX")
@@ -310,7 +355,7 @@ class RenderTests(unittest.TestCase):
 
     def test_advice_elsewhere_is_refused(self) -> None:
         for path, value in ((("headline",), "跌破 3,400 就止损"), (("points", 0, "detail"), "买看跌期权"), (("watch", 1), "仓位降到三成"),
-                            (("comments", "gold_silver"), "建议减持白银"), (("missing", 0), "止盈价没查到")):
+                            (("comments", "gold_silver"), "建议减持白银"), (("points", 0, "text"), "跌破 3,400 清仓"), (("missing", 0), "止盈价没查到")):
             with self.subTest(path=path):
                 notes = node = valid_notes()
                 for key in path[:-1]:
@@ -341,6 +386,18 @@ class RenderTests(unittest.TestCase):
             self.assertIn("这些读数本次取数失败，沿用上次：对冲基金净多头分位", text)
             self.assertEqual((text.count("取数失败，沿用上次"), text.count("没有新数据，与上次相同")), (2, 6))
 
+    def test_every_source_is_linked(self) -> None:
+        links = [{"title": "国债利率", "url": "https://example.com/bill"}]
+        self.save([{**r, **({"also": links} if r["id"] == "futures_excess" else {})} for r in run_rows(DAY2, 0.5)])
+        self.render(valid_notes())
+        self.assertIn("、[国债利率](https://example.com/bill)", self.read("md"))
+        self.assertIn('<a href="https://example.com/bill"', self.read("html"))
+
+    def test_trigger_with_advice_is_refused(self) -> None:
+        self.save(run_rows(DAY2, 0.5, trigger="先清仓"))
+        self.assertEqual(self.render(valid_notes())[0], 1)
+        self.assertFalse((self.root / "out").exists())
+
     def test_trigger_is_shown(self) -> None:
         self.save(run_rows(DAY1, 0.5) + run_rows(DAY2, 0.5, trigger="CPI <意外>"))
         self.render(valid_notes())
@@ -369,6 +426,20 @@ class RenderTests(unittest.TestCase):
     def test_missing_run_writes_nothing(self) -> None:
         self.assertEqual(self.render(valid_notes("2026-12-22"))[0], 1)
         self.assertFalse((self.root / "out").exists())
+
+
+class RulerCheckTests(unittest.TestCase):
+    def test_replay_sees_only_the_past(self) -> None:
+        feeds = FakeFeeds()
+        history = cr.History(date(2026, 11, 1), feeds.end, NIGHT)
+        real = daily(feeds.end, 90, lambda age: 9 if age < 5 else 1)
+        history.treasury = lambda kind, column: real
+        history.cot, history.closes, history.index_closes = feeds.cot, feeds.closes, feeds.index_closes
+        used = [r for r in INDICATORS if r["id"] != cr.SKIPPED]
+        weeks = cr.replay(history, used, date(2026, 12, 5), feeds.end)
+        self.assertEqual([w["real_yield"] for w in weeks], [1, 1])  # Fridays 11 and 18 December
+        text = cr.report(weeks, used)
+        self.assertEqual((text.count("\n| ") , "2 周，6 项合成分" in text), (6, True))
 
 
 if __name__ == "__main__":

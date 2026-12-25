@@ -10,19 +10,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 import sys
-import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
-GPU_SCRIPTS = SKILL_DIR.parent / "monitor-gpu-rental" / "scripts"
-if str(GPU_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(GPU_SCRIPTS))
+for _skill in ("market-data-router", "monitor-gpu-rental"):
+    _scripts = str(SKILL_DIR.parent / _skill / "scripts")
+    if _scripts not in sys.path:
+        sys.path.insert(0, _scripts)
+import cache_paths  # noqa: E402
 import gpu_rental as gr  # noqa: E402
 
 INDICATORS = SKILL_DIR / "assets" / "indicators.json"
@@ -93,10 +93,7 @@ def load_readings(path: Path) -> list[Row]:
 
 
 def save_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, suffix=".tmp") as handle:
-        handle.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    os.replace(handle.name, path)
+    cache_paths.write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def runs(readings: list[Row], indicators: list[Row], as_of: str | None = None) -> dict[str, dict[str, Row]]:

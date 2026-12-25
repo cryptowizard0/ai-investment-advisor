@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -36,7 +35,6 @@ STRENGTHS = {"强": "up", "中": "flat", "弱": "down"}
 STANCES = ("加仓", "持有", "观望", "减仓", "离场", "做空")
 STRATEGY = {"stop_loss": "止损位", "position": "仓位", "options": "期权", "invalid_if": "什么情况推翻"}
 MAX_STRATEGY = 100
-ADVICE = re.compile(r"止损|止盈|仓位|期权|建议(?:买|卖|加|减|清|持|做)")
 DISCLAIMER = "风险分是按固定规则算出的读数，标尺和分界是经验值，不预测涨跌。本页仅供研究参考，不构成投资建议。"
 
 
@@ -73,8 +71,8 @@ def validate_notes(notes: dict[str, Any], indicators: list[dict[str, Any]]) -> l
         for key in STRATEGY:
             check.text(strategy.get(key), f"strategy {key}", MAX_STRATEGY)
     public = {k: v for k, v in notes.items() if k != "strategy"}
-    check.errors += [f"{where}：不能写「{found[0]}」，操作建议只放 strategy"
-                     for where, text in texts(public) if (found := ADVICE.search(text))]
+    check.errors += [f"{where}：不能写「{word}」，操作建议只放 strategy"
+                     for where, text in texts(public) if (word := gold.advice_in(text))]
     return errors + check.errors
 
 
@@ -149,8 +147,9 @@ def render_markdown(summary: dict[str, Any], notes: dict[str, Any], html_name: s
             "|---|---|---:|---:|---:|---:|---|---|---|"]
     for r in summary["indicators"]:
         mark = f"（{'、'.join(marks(r))}）" if marks(r) else ""
+        also = "".join(f"、[{cell(s['title'])}]({s['url']})" for s in r["also"])
         out.append(f"| {cell(r['name'])} | {r['pillar']} | {r['value_text']} | {r['score']} | {rc.points_text(r['score_change'])} | "
-                   f"{r['share']:g}% | {cell(comments[r['id']])} | {r['asof']}{mark} | [{cell(r['source'])}]({r['url']}) |")
+                   f"{r['share']:g}% | {cell(comments[r['id']])} | {r['asof']}{mark} | [{cell(r['source'])}]({r['url']}){also} |")
     out += [*heading("什么在支撑金价（不计分）"), "| 因素 | 支撑力度 | 判断 | 来源 |", "|---|---|---|---|"]
     out += [f"| {a['target']} | {a['strength']} | {cell(a['reason'])} | [{a['date']}]({a['url']}) |" for a in notes["anchors"]]
     strategy = notes["strategy"]
@@ -177,23 +176,12 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) ->
     edge = rc.edge_text(summary, gold.ZONES)
     event = f'<p class="hint">本次为提前更新：{esc(summary["trigger"])}</p>' if summary["trigger"] else ""
     alerts = "".join(f'<p class="stale">{esc(text)}</p>' for text in warnings(summary))
-    tiles = "".join(
-        f'<div class="tile"><div class="tile-name">{esc(p["name"])} · 占 {p["share"]:g}%</div>'
-        f'<div class="price">{p["score"]:g}<small>{rc.change_span(p["change"])}</small></div>'
-        f'<div class="bar"><b class="{rc.score_tone(p["score"], gold.ZONES)}" style="width:{p["score"]:g}%"></b></div></div>'
-        for p in summary["pillars"])
     items = "".join(rc.indicator_item(r, notes["comments"][r["id"]], marks(r), gold.ZONES) for r in summary["indicators"])
     anchors = "".join(
         f'<div class="card"><div class="card-head"><span>{esc(a["target"])}</span>'
         f'<span class="pill {STRENGTHS[a["strength"]]}">支撑{a["strength"]}</span></div><p>{bold(a["reason"])}</p>'
         f'<p class="hint"><a href="{esc(a["url"])}" target="_blank" rel="noopener">来源 {a["date"]}</a></p></div>'
         for a in notes["anchors"])
-    rulers = "".join(f'<tr><td>{esc(r["name"])}</td><td>{r["share"]:g}%</td><td>{rc.ruler(r, "risk_low")}</td>'
-                     f'<td>{rc.ruler(r, "risk_high")}</td></tr>' for r in summary["indicators"])
-    sources = "".join(f'<li><a href="{esc(s["url"])}" target="_blank" rel="noopener">{esc(s["title"])}</a></li>'
-                      for s in notes.get("sources", []))
-    missing = f'<li>没查到或没核实：{esc("；".join(notes["missing"]))}</li>' if notes.get("missing") else ""
-    extra = f"<h4>其他来源</h4><ul>{sources}{missing}</ul>" if sources or missing else ""
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -207,17 +195,14 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) ->
 <div class="verdict-lead">{bold(notes["headline"])}</div><div class="verdict-sub">{meaning}。</div></div></div>
 <div class="score"><div class="score-num">{summary["composite"]:g}<small>/ 100</small></div>
 <div class="score-side">{rc.gauge(summary, STATES, gold.ZONES, "风险分")}<p class="hint">风险分，越高越危险。{rc.compare_text(summary)}。{f"<b>{edge}。</b>" if edge else ""}</p></div></div>
-<div class="tiles five">{tiles}</div>
+<div class="tiles five">{rc.pillar_tiles(summary, gold.ZONES)}</div>
 <h3>一分钟结论</h3><ol class="takeaways">{numbered([(p["text"], p.get("detail")) for p in notes["points"]])}</ol>
 {rc.mover_cards(summary, notes["comments"], "风险分")}{rc.trend(summary["history"], gold.ZONES, "风险分")}
 <h3>七个指标</h3><ul class="inds">{items}</ul>
 <h3>接下来怎么看</h3><div class="cards three">{rc.verdict_cards(notes["verdicts"])}</div>
 <h3>什么在支撑金价</h3><div class="cards three">{anchors}</div>
 <h3>接下来盯三件事</h3><ol class="takeaways three">{numbered([(w, None) for w in notes["watch"]])}</ol>
-<details class="more"><summary>怎么算的、标尺与来源</summary>
-<h4>口径</h4><ul>{"".join(f"<li>{esc(line)}</li>" for line in rule_lines())}</ul>
-<h4>每个指标的标尺</h4><div class="scroll"><table><thead><tr><th>指标</th><th>权重</th><th>安全线（0 分）</th><th>风险线（100 分）</th></tr></thead>
-<tbody>{rulers}</tbody></table></div>{extra}</details></section>
+{rc.method_details(summary, notes, rule_lines())}</section>
 <footer>{DISCLAIMER}</footer></main></body></html>
 """
 
@@ -252,21 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     if summary is None:
         return gold.fail(f"{args.cache} 里没有 {day} 的完整读数，请先运行 gold.py record")
 
-    before, views = base.previous_views(args.out_dir, day, PREFIX)
-    for v in notes["verdicts"]:
-        v["change"] = base.view_change(v["view"], views.get(v["target"]), rc.VIEWS)
-
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    stem = base.unique_stem(args.out_dir, f"{PREFIX}-{day}")
-    paths = {ext: args.out_dir / f"{stem}.{ext}" for ext in ("md", "html", "json")}
-    paths["md"].write_text(render_markdown(summary, notes, paths["html"].name), encoding="utf-8")
-    paths["html"].write_text(render_html(summary, notes, paths["md"].name), encoding="utf-8")
-    ac.save_json(paths["json"], {
-        "schema_version": 1, "analysis_date": day, "data_date": summary["as_of"], "state": summary["zone"],
-        "state_label": STATES[summary["zone"]][0], "compared_with": before, "summary": summary,
-        "notes": {k: v for k, v in notes.items() if k != "strategy"}})
-    for path in paths.values():
-        print(path)
+    if summary["trigger"] and (word := gold.advice_in(summary["trigger"])):
+        return gold.fail(f"提前更新的原因里不能写「{word}」；用 gold.py record --replace --trigger 改写")
+    rc.write_report(args.out_dir, PREFIX, summary, notes, STATES, render_markdown, render_html, private=("strategy",))
     return 0
 
 

@@ -26,7 +26,7 @@
 |---|---|
 | 财政部 CSV 里没有某一列 | 财政部改了表头或返回了错误页，打开网页核对后改 `params` |
 | Yahoo 没有返回某张合约 | 过几分钟再跑；仍没有就查该月合约是否已摘牌 |
-| 缺少 `SPX-close.csv` | 先运行 `index_closes.py fetch --code SPX` |
+| 缺少 `SPX-close.csv`，或共享缓存最近一次更新 SPX 失败 | 运行 `index_closes.py fetch --code SPX`，成功后再取数。旧文件还在也不会用，免得把刷新失败当成没有新数据 |
 | 读数超出合理范围 | 先核对来源。确实是极端行情，再放宽 `indicators.json` 的 `valid` |
 | 来源比上次还旧 | 共享缓存被换成旧文件，或来源回退；更新后用 `record --replace` |
 

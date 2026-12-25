@@ -27,7 +27,7 @@ python plugins/invest-flow/skills/monitor-gold/scripts/gold.py due
 
 每周一次。持仓报告通常在美东周五下午公布，新加坡时间周六上午以后运行能用上最新一期。日期按新加坡时间，也可用 `--date` 指定，之后每步用同一个日期。
 
-退出码 3 表示距上次例行更新不足 7 天：定时任务只输出那一行提示就结束。发生重大事件（美联储决议、CPI 意外、地缘冲突、金价或实际利率剧烈波动）或用户要求立即更新时可以提前运行，第 2 步加 `--trigger "原因"`。原因会显示在报告和网页上；提前运行不影响每周的节奏。
+退出码 3 表示距上次例行更新不足 7 天：定时任务只输出那一行提示就结束。发生重大事件（美联储决议、CPI 意外、地缘冲突、金价或实际利率剧烈波动）或用户要求立即更新时可以提前运行，第 2 步加 `--trigger "原因"`。原因会显示在报告和网页上，只写发生了什么事，不写操作建议；提前运行不影响每周的节奏。
 
 ### 2. 取数并记录
 
@@ -37,7 +37,7 @@ python plugins/invest-flow/skills/monitor-gold/scripts/gold.py record
 python plugins/invest-flow/skills/monitor-gold/scripts/gold.py show
 ```
 
-历史在 `output/cache/market-data/gold/readings.json`（设置了 `INVESTFLOW_CACHE_DIR` 时在它下面的 `gold/`），只追加，旧行不改。当天的读数有错，来源修好后用 `record --replace` 重取。
+历史在 `output/cache/market-data/gold/readings.json`（设置了 `INVESTFLOW_CACHE_DIR` 时在它下面的 `gold/`），只追加，旧行不改。当天的读数有错，来源修好后用 `record --replace` 重取；重取时仍失败的来源沿用更早一次的读数，不会留下被更正的那个。
 
 - 某个来源失败时，其他指标照常更新，失败的沿用上次读数，报告会标明。把失败原因写进 notes 的 `missing`。
 - 首次运行缺任何一项都不会记录。告诉用户缺什么，不要估算，也不要手工补数。
@@ -52,7 +52,7 @@ python plugins/invest-flow/skills/monitor-gold/scripts/gold.py show
 
 复制 `assets/notes-template.json` 到历史文件旁边的 `notes-{日期}.json` 后填写。先看 `show` 的结果，再读完 `references/judgment-rules.md` 动笔。
 
-止损位、仓位和期权建议只写在 `strategy` 里，脚本只把它放进 `.md`。别的字段出现这些词会被拒绝。
+止损位、仓位和期权建议只写在 `strategy` 里，脚本只把它放进 `.md`。别的字段出现止损、清仓、减仓、看跌这类词会被拒绝；描述持仓时写明是谁，例如「对冲基金减仓」「对冲基金仓位占 28.5%」可以通过。
 
 ### 5. 生成
 
@@ -66,6 +66,7 @@ python plugins/invest-flow/skills/monitor-gold/scripts/render_gold.py \
 ### 6. 检查并汇报
 
 - 打开网页，在桌面和手机宽度各看一遍：文字不溢出，大标题与风险分、区间不矛盾。
+- 通读网页文字，确认没有操作建议。关键词检查只能挡住常见写法，挡不住换个说法的建议。
 - 用中文简报汇报：风险分和较上次的变化、所在区间、变化最大的两个指标和原因、最弱的支撑因素、操作建议、哪些没取到。风险分跨过区间时，第一行写【区间变化】。
 
 ## 边界

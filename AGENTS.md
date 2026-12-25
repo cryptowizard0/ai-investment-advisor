@@ -133,6 +133,7 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/monitor-ai-capex/scripts/render_ai_capex.py` - validates the agent-written notes JSON and writes the Markdown report, plain-language HTML page and snapshot JSON as one matched set; shares page style and note checks with `render_gpu_rental.py`
 - `plugins/invest-flow/skills/monitor-gold/assets/indicators.json` - the only place for the seven gold indicators' weights, risk rulers, freshness limits, plausible ranges and sourcing parameters
 - `plugins/invest-flow/skills/monitor-gold/scripts/gold.py` - weekly gate (`due`), scripted fetch of all seven indicators with per-source carry-over and an append-only history (`record`, `--trigger` for event runs, `--replace` for same-day corrections), and the scored summary (`show`); scoring and row checks come from `ai_capex.py`, percentiles from `index_valuation.py`
+- `plugins/invest-flow/skills/monitor-gold/scripts/check_rulers.py` - weekly replay of the gold readers since 2011-07 that prints how the rulers spread the scores (distribution check, not a backtest; `--indicators` tries other rulers)
 - `plugins/invest-flow/skills/monitor-gold/scripts/render_gold.py` - validates the agent-written notes JSON and writes the Markdown report, plain-language HTML page and snapshot JSON as one matched set; stop-loss, position and options advice is written to the Markdown only and refused elsewhere; shares page parts with `render_ai_capex.py` and `render_gpu_rental.py`
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
@@ -246,6 +247,9 @@ python plugins/invest-flow/skills/monitor-gold/scripts/gold.py due
 python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --code SPX
 python plugins/invest-flow/skills/monitor-gold/scripts/gold.py record
 python plugins/invest-flow/skills/monitor-gold/scripts/render_gold.py --notes output/cache/market-data/gold/notes-2026-12-25.json
+
+# Check how the gold rulers spread historical scores (network, about 20 seconds)
+python plugins/invest-flow/skills/monitor-gold/scripts/check_rulers.py
 
 # Generate a Chain Alpha entry-plan report
 python plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py NVDA --company "NVIDIA" --company-type 成长 --pe-file pe_5y.csv --current-price 181.40 --max-loss-streak 0 --ref-pe 35.4 --grade 通过 --drawdown-budget 2

@@ -85,9 +85,9 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((s["previous"], s["composite"], s["change"]), (40, 49, 9))
         # anth_ipo_disc moved as many points as orcl_cds, but weighs far less.
         self.assertEqual(s["movers"], ["orcl_cds", "bond_cover"])
-        self.assertIsNone(rc.crossing(s))
+        self.assertIsNone(rc.crossing(s, rc.STATES))
         s = ac.summarize(stamped(DAY1, rows(0.4, DAY1)) + stamped(DAY2, rows(0.6, DAY2)), INDICATORS, DAY2)
-        self.assertEqual(rc.crossing(s), "【区间变化】留意 → 警戒")
+        self.assertEqual(rc.crossing(s, rc.STATES), "【区间变化】留意 → 警戒")
 
     def test_carried_and_stale_flags(self) -> None:
         history = stamped(DAY1, rows(0.4, "2026-12-01")) + stamped(DAY2, rows(0.4, "2026-12-01", search_yoy=9))
@@ -309,7 +309,7 @@ class RenderTests(unittest.TestCase):
 
     def test_warns_next_to_a_zone_line(self) -> None:
         for score, expected in ((50.1, "离 50 的分界"), (48.0, ""), (31.9, "离 30 的分界"), (69, "离 70 的分界")):
-            self.assertTrue(rc.edge_text({"composite": score}).startswith(expected) and bool(expected) == bool(rc.edge_text({"composite": score})))
+            self.assertTrue(rc.edge_text({"composite": score}, ac.ZONES).startswith(expected) and bool(expected) == bool(rc.edge_text({"composite": score}, ac.ZONES)))
 
     def test_verdict_change_follows_the_earlier_snapshot(self) -> None:
         self.run_render(valid_notes(DAY1, "升温"))
