@@ -1,0 +1,40 @@
+{
+  "analysis_date": "YYYY-MM-DD",
+  "headline": "一句话结论，**关键词**加粗，不超过 40 个汉字",
+  "points": [
+    {"text": "一条只讲一件事，**关键数字**加粗", "detail": "可选：论证、日期、口径，不超过 300 个汉字"},
+    {"text": "一条只讲一件事，**关键数字**加粗", "detail": "可选：论证、日期、口径，不超过 300 个汉字"},
+    {"text": "一条只讲一件事，**关键数字**加粗", "detail": "可选：论证、日期、口径，不超过 300 个汉字"}
+  ],
+  "comments": {
+    "real_yield": "这个读数说明什么，变了就写原因",
+    "real_yield_30d": "这个读数说明什么，变了就写原因",
+    "mm_net_pct": "这个读数说明什么，变了就写原因",
+    "gold_silver": "这个读数说明什么，变了就写原因",
+    "silver_lead": "这个读数说明什么，变了就写原因",
+    "futures_excess": "这个读数说明什么，变了就写原因",
+    "gold_spx": "这个读数说明什么，变了就写原因"
+  },
+  "verdicts": [
+    {"target": "利率侵蚀", "view": "持平", "reason": "一句话理由", "up_if": "可核对的升温条件", "down_if": "可核对的降温条件"},
+    {"target": "多头拥挤", "view": "持平", "reason": "一句话理由", "up_if": "可核对的升温条件", "down_if": "可核对的降温条件"},
+    {"target": "白银投机", "view": "持平", "reason": "一句话理由", "up_if": "可核对的升温条件", "down_if": "可核对的降温条件"},
+    {"target": "期货溢价", "view": "持平", "reason": "一句话理由", "up_if": "可核对的升温条件", "down_if": "可核对的降温条件"},
+    {"target": "相对估值", "view": "持平", "reason": "一句话理由", "up_if": "可核对的升温条件", "down_if": "可核对的降温条件"}
+  ],
+  "anchors": [
+    {"target": "地缘风险", "strength": "中", "reason": "现在撑住金价多少，哪里最脆弱", "date": "YYYY-MM-DD", "url": "https://"},
+    {"target": "利率环境", "strength": "中", "reason": "现在撑住金价多少，哪里最脆弱", "date": "YYYY-MM-DD", "url": "https://"},
+    {"target": "央行购金", "strength": "中", "reason": "现在撑住金价多少，哪里最脆弱", "date": "YYYY-MM-DD", "url": "https://"}
+  ],
+  "watch": ["接下来盯的第一件事", "第二件事", "第三件事"],
+  "strategy": {
+    "stance": "持有",
+    "stop_loss": "具体价位和它的依据，例如 3,400 美元，跌破近两个月低点",
+    "position": "具体比例，分现货和期货写",
+    "options": "合约月份、行权价和用途；不建议用就写明不用",
+    "invalid_if": "出现什么数字或事件，就推翻上面的策略"
+  },
+  "sources": [{"title": "来源标题（日期）", "url": "https://"}],
+  "missing": ["没查到或没核实的内容"]
+}

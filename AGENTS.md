@@ -131,6 +131,9 @@ This repository is an AI-driven investment analysis system packaged as a plugin 
 - `plugins/invest-flow/skills/monitor-ai-capex/assets/indicators.json` - the only place for the eight indicators' weights, risk rulers, freshness limits and sourcing rules
 - `plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py` - three-day gate (`due`), readings draft with automatic GPU rental and ANT share-price values (`draft`), validated append-only history (`record`), and all scoring, zone and change rules (`show`)
 - `plugins/invest-flow/skills/monitor-ai-capex/scripts/render_ai_capex.py` - validates the agent-written notes JSON and writes the Markdown report, plain-language HTML page and snapshot JSON as one matched set; shares page style and note checks with `render_gpu_rental.py`
+- `plugins/invest-flow/skills/monitor-gold/assets/indicators.json` - the only place for the seven gold indicators' weights, risk rulers, freshness limits, plausible ranges and sourcing parameters
+- `plugins/invest-flow/skills/monitor-gold/scripts/gold.py` - weekly gate (`due`), scripted fetch of all seven indicators with per-source carry-over and an append-only history (`record`, `--trigger` for event runs, `--replace` for same-day corrections), and the scored summary (`show`); scoring and row checks come from `ai_capex.py`, percentiles from `index_valuation.py`
+- `plugins/invest-flow/skills/monitor-gold/scripts/render_gold.py` - validates the agent-written notes JSON and writes the Markdown report, plain-language HTML page and snapshot JSON as one matched set; stop-loss, position and options advice is written to the Markdown only and refused elsewhere; shares page parts with `render_ai_capex.py` and `render_gpu_rental.py`
 - `plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py` - Chain Alpha entry-plan report generator
 - `plugins/invest-flow/skills/output-report-index/scripts/generate_index.py` - output report index generator
 - `plugins/invest-flow/skills/output-report-index/scripts/serve_reports.py` - UTF-8 local report static server
@@ -173,6 +176,7 @@ python -m unittest \
   plugins/invest-flow/skills/monitor-market-regime/scripts/tests/test_replay_regime.py \
   plugins/invest-flow/skills/monitor-gpu-rental/scripts/tests/test_gpu_rental.py \
   plugins/invest-flow/skills/monitor-ai-capex/scripts/tests/test_ai_capex.py \
+  plugins/invest-flow/skills/monitor-gold/scripts/tests/test_gold.py \
   plugins/invest-flow/skills/chain-alpha-position-plan/scripts/tests/test_generate_report.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_generate_index.py \
   plugins/invest-flow/skills/output-report-index/scripts/tests/test_serve_reports.py
@@ -237,6 +241,12 @@ python plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py draft
 python plugins/invest-flow/skills/monitor-ai-capex/scripts/ai_capex.py record
 python plugins/invest-flow/skills/monitor-ai-capex/scripts/render_ai_capex.py --notes output/cache/market-data/ai-capex/notes-2026-12-24.json
 
+# Update the gold risk monitor: gate, refresh S&P 500 closes, fetch and record, then build the report from agent-written notes
+python plugins/invest-flow/skills/monitor-gold/scripts/gold.py due
+python plugins/invest-flow/skills/market-data-router/scripts/index_closes.py fetch --code SPX
+python plugins/invest-flow/skills/monitor-gold/scripts/gold.py record
+python plugins/invest-flow/skills/monitor-gold/scripts/render_gold.py --notes output/cache/market-data/gold/notes-2026-12-25.json
+
 # Generate a Chain Alpha entry-plan report
 python plugins/invest-flow/skills/chain-alpha-position-plan/scripts/generate_report.py NVDA --company "NVIDIA" --company-type 成长 --pe-file pe_5y.csv --current-price 181.40 --max-loss-streak 0 --ref-pe 35.4 --grade 通过 --drawdown-budget 2
 
@@ -289,7 +299,7 @@ Active packaged skills:
 - `monitor-market-regime` - read-only index market-regime synthesis (indices only; rejects ETFs, stocks, unregistered codes, and <20-constituent baskets via `assets/index-registry.json`) layering over `monitor-index-cycle` (primary bull/bear state), `monitor-nhnl-bottom` (auxiliary turning-point prompts parsed via `render_nhnl_html.parse_report`), and the shared 10-year index valuation cache (display only); defines the 27-cell conflict matrix with two-week confirmation, P1 immediate exception, P5 freshness filter, pending P1 reappearance check, in-progress week handling, price-level ladder, no scoring, weekly point-in-time replay script (`scripts/replay_regime.py`), and an offline self-contained HTML dashboard (`scripts/render_regime_html.py`) linking back to the Markdown report and existing sub-reports
 - `monitor-gpu-rental` - weekly GPU rental price (算力) monitor for H100 / H200 / B200 / B300: Silicon Data as the main index cross-checked against Ornn OCPI (7-day means), a `信号打架` state that blocks one-sided calls when the two indices move in opposite directions on 2+ GPUs, leading signals, directional views compared with the previous snapshot, and a concise HTML page for non-expert readers
 - `monitor-ai-capex` - AI capital-expenditure risk monitor every three days: eight indicators in three pillars (融资端 / 算力需求 / 回报端) scored 0-100 on fixed rulers and averaged by weight into one coefficient (zones at 30 / 50 / 70), compared with the previous run, with a zone-crossing alert, a hint when the score sits on a zone line, and a concise HTML page; the two GPU indicators come from the `monitor-gpu-rental` cache
-- `monitor-gold` - gold bubble risk and macro signal analysis
+- `monitor-gold` - weekly gold risk monitor: seven script-fetched indicators in five dimensions (利率侵蚀 / 多头拥挤 / 白银投机 / 期货溢价 / 相对估值) scored 0-100 on fixed rulers and averaged by weight into one risk score (zones at 30 / 60 / 80), compared with the previous run; event runs (FOMC, CPI, geopolitics) record their trigger without shifting the weekly schedule; three sourced but unscored pricing anchors; a concise HTML page and snapshot, with stop-loss, position and options advice in the Markdown only
 - `research-reflexivity` - Soros-style reflexivity analysis with quick (5-minute stage check) and deep (full-cycle) modes
 - `research-reportify` - fixed-template structured stock research report with a buy-side-grade decision layer (3-scenario valuation, falsifiable thesis, catalysts, tracking dashboard)
 - `monitor-us-market` - Chinese daily US market close scan with a conclusion-first summary card, hard length budget (<=300 lines), dynamic sector/theme ranking from same-day moves, threshold-based watchlist reporting, and a required new-dynamics radar for emerging themes outside the fixed pool
@@ -340,7 +350,7 @@ Recommended live usage is to say `使用 invest-flow:research-stock 分析 MRVL`
   - `output/monitor/monitor-market-regime-{CODE}-{YYYY-MM-DD}.json`（快照 JSON，与 HTML 同名成对，供网站发布脚本读取）
   - `output/monitor/monitor-gpu-rental-{YYYY-MM-DD}.md`、`.html`、`.json`（算力监控三件套，同名成组）
   - `output/monitor/monitor-ai-capex-{YYYY-MM-DD}.md`、`.html`、`.json`（资本开支监控三件套，同名成组）
-  - `output/monitor/monitor-gold-{analysis-type}-{date}.md`
+  - `output/monitor/monitor-gold-{YYYY-MM-DD}.md`、`.html`、`.json`（黄金监控三件套，同名成组；操作建议只在 `.md`）。旧的 `monitor-gold-{analysis-type}-{date}.md` 不改名，索引继续识别
   - `output/monitor/monitor-us-market-{YYYY-MM-DD}.md`
 - Report index: `output/index.md` and `output/index.html`
 - Market data cache: `output/cache/market-data/`
@@ -373,7 +383,7 @@ If an output file already exists, scripts should append numbered suffixes like `
 Primary sources used by the packaged skills:
 
 - Yahoo Finance (`yfinance`)
-- CFTC COT data
+- CFTC COT data (public reporting API) and US Treasury daily real and nominal yield curves, via `monitor-gold/scripts/gold.py`
 - Web search for current market/news context
 - Silicon Data and Ornn public GPU rental indices, via `monitor-gpu-rental/scripts/gpu_rental.py`
 - China Securities Index Co. (000688, 000300), CNINDEX (399006) and Eastmoney (HSTECH) index closes, via `market-data-router/scripts/index_closes.py`
@@ -393,6 +403,7 @@ Reference cache:
 - `output/cache/market-data/nhnl/` - fixed NH-NL breadth cache (`nhnl_daily_{CODE}.csv`)
 - `output/cache/market-data/gpu-rental/` - GPU rental index readings (`series.csv`, grows with each fetch) and weekly notes
 - `output/cache/market-data/ai-capex/` - AI capex indicator history (`readings.json`, append-only) plus the drafts and notes of each run
+- `output/cache/market-data/gold/` - gold indicator history (`readings.json`, append-only) and the notes of each run; moves with `INVESTFLOW_CACHE_DIR`
 - `output/cache/market-data/index-valuation/` - shared index valuation series (`{CODE}-pe.csv`, `{CODE}-pb.csv`, `{CODE}.meta.json`)
 
 ## Dependencies

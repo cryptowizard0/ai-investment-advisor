@@ -228,6 +228,8 @@ class GenerateIndexTests(unittest.TestCase):
                 generator.infer_report_skill("monitor-ai-capex-2026-12-24(1)"),
                 "monitor-ai-capex",
             )
+            for stem in ("monitor-gold-2026-12-25(1)", "monitor-gold-bubble-risk-2026-01-28", "gold-bubble-risk-2026-01-28"):
+                self.assertEqual(generator.infer_report_skill(stem), "monitor-gold")
 
     def test_ignores_markdown_symlinks_that_escape_output_directory(self) -> None:
         generator = load_generator_module()

@@ -144,7 +144,7 @@ Tell me if a client reload is required.
 <details>
 <summary><strong>Workspace Boundary & Python Environment</strong></summary>
 
-- **Remote plugin vs local clone**: Pure-prompt analysis skills work in any directory once installed from the remote marketplace. Script-backed skills (`monitor-index-*`, `monitor-nhnl-bottom`, `monitor-market-regime`, `monitor-gpu-rental`, `monitor-ai-capex`, `chain-alpha-position-plan`, `market-data-router`, `research-reportify`, `output-report-index`) and the `./web/run.sh` reader should run inside a cloned repository.
+- **Remote plugin vs local clone**: Pure-prompt analysis skills work in any directory once installed from the remote marketplace. Script-backed skills (`monitor-index-*`, `monitor-nhnl-bottom`, `monitor-market-regime`, `monitor-gpu-rental`, `monitor-ai-capex`, `monitor-gold`, `chain-alpha-position-plan`, `market-data-router`, `research-reportify`, `output-report-index`) and the `./web/run.sh` reader should run inside a cloned repository.
 - **Python dependencies**: Neither marketplace installation nor `./install.sh` creates `.venv`. For script-backed skills, prepare `.venv` and install `yfinance pandas requests pyyaml`.
 - **Market data & web search**: Copy `.env_example` to `.env` to add provider API keys. When web research is needed, skills prefer installed Firecrawl skills and fall back to built-in web search or browser tools.
 
@@ -211,7 +211,7 @@ Use invest-flow:chain-alpha to find investable companies in humanoid robots.
 | `monitor-market-regime` | Post-cycle / breadth | Read-only index regime synthesis combining cycle state, breadth, and 10-year valuation with a 27-cell conflict matrix, price ladder, and offline HTML dashboard. |
 | `monitor-gpu-rental` | Weekly | H100/H200/B200/B300 rental price monitor cross-checking Silicon Data and Ornn indices, leading signals, HTML page, and `.json` snapshot. |
 | `monitor-ai-capex` | Every 3 days | 8-indicator AI capex risk index across financing, compute demand, and payback (30/50/70 risk zones, delta alerts, HTML page, and `.json` snapshot). |
-| `monitor-gold` | Weekly / macro event | Gold trend, real-rate and macro drivers, bubble-risk scoring (0–100), and stop-loss framework. |
+| `monitor-gold` | Weekly / macro event | 7-indicator gold risk score across real rates, positioning, silver, futures premium, and gold vs S&P 500 (30/60/80 risk zones, HTML page, and `.json` snapshot); trading advice stays in the `.md` report. |
 | `monitor-chain-alpha-delivery` | Quarterly earnings | 5-stage delivery tracking (`orders → capacity → ramp → revenue → profit`) that updates `chain-alpha` grades and triggers re-sizing. |
 
 ### 4. Infrastructure
@@ -241,6 +241,7 @@ Use invest-flow:research-reflexivity in quick mode to check NVDA's narrative sta
 Use invest-flow:monitor-us-market to scan today's US market close.
 Use invest-flow:monitor-market-regime to run an index regime check for SOX and NDX.
 Use invest-flow:monitor-ai-capex to update the AI capex risk monitor.
+Use invest-flow:monitor-gold to update the gold risk monitor.
 ```
 
 ---
@@ -265,8 +266,8 @@ Browse, search, and filter all generated reports in a local two-pane web UI (Fas
 output/
 ├── chain-alpha/            # Chain Alpha reports
 ├── research/               # Single-stock research reports
-├── monitor/                # Market, index, GPU rental & AI capex reports + companion HTML dashboards & JSON snapshots
-├── cache/market-data/      # Shared bars, closes, valuations, NH-NL, GPU & capex caches (override via INVESTFLOW_CACHE_DIR)
+├── monitor/                # Market, index, GPU rental, AI capex & gold reports + companion HTML dashboards & JSON snapshots
+├── cache/market-data/      # Shared bars, closes, valuations, NH-NL, GPU, capex & gold caches (override via INVESTFLOW_CACHE_DIR)
 ├── index.md                # Passive report index (Markdown)
 └── index.html              # Passive report index (legacy static reader)
 ```
