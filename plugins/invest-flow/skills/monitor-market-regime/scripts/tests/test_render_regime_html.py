@@ -1108,6 +1108,48 @@ class SnapshotJsonTests(unittest.TestCase):
             again, _ = self._render(md_path, dirs)
             self.assertEqual(again.name, "monitor-market-regime-NDX-2026-12-18(2).html")
 
+    def test_snapshot_history_matches_the_page_cutoffs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _make_full_sox_fixture(Path(tmp))
+            out, snap = self._render(fx["regime_md"], ["--cache-root", str(fx["cache_root"])])
+            history = snap["history"]
+            current = snap["cycle"]["current"]
+            self.assertEqual(history["cycles"][-1]["kind"], current["kind"])
+            self.assertEqual(history["cycles"][-1]["start_date"], current["start_date"])
+            self.assertEqual(history["cycles"][-1]["status"], "ongoing")
+            for key, cutoff in (("closes", snap["cycle"]), ("pe", snap["valuation"])):
+                self.assertTrue(history[key])
+                self.assertEqual(history[key][-1][0], cutoff["data_date"])
+                self.assertEqual(history[key], sorted(history[key]))
+                weeks = [date.fromisoformat(day).isocalendar()[:2] for day, _ in history[key]]
+                self.assertEqual(len(weeks), len(set(weeks)))
+            self.assertLessEqual(len(history["breadth"]), rrh.HISTORY_BREADTH_WEEKS)
+            self.assertAlmostEqual(history["breadth"][-1][1], snap["nhnl"]["latest_ratio"], places=3)
+            # Bulky, so it stays on one line and is rebuilt rather than reloaded.
+            text = out.with_suffix(".json").read_text(encoding="utf-8")
+            self.assertEqual(sum('"history"' in line for line in text.splitlines()), 1)
+            self.assertNotIn("history", rrh.load_snapshot_json(out.with_suffix(".json")))
+
+    def test_history_medians_ignore_the_running_cycle(self) -> None:
+        def leg(kind: str, start: float, end: float, status: str = "completed") -> dict:
+            return {
+                "kind": kind, "status": status, "start_date": "2026-01-01", "end_date": "2026-02-01",
+                "start_close": start, "end_close": end,
+            }
+
+        snap = {"cycle": {"data_date": "2024-02-29"}}
+        series = {
+            "cycles": [leg("bull", 100, 150), leg("bear", 150, 90), leg("bull", 90, 180), leg("bear", 180, 60, "ongoing")],
+            "prices": [], "val_points": [], "breadth_history": None,
+        }
+        history = rrh.history_payload(snap, series)
+        self.assertEqual(history["bull"], {"count": 2, "median_pct": 75.0})
+        self.assertEqual(history["bear"], {"count": 1, "median_pct": 40.0})
+        self.assertEqual((history["closes"], history["pe"], history["breadth"]), ([], [], []))
+        series["cycles"] = [leg("bull", 100, 130, "ongoing")]
+        self.assertEqual(rrh.history_payload(snap, series)["bear"], {"count": 0, "median_pct": None})
+        self.assertIsNone(rrh.history_payload(snap, {**series, "cycles": []}))
+
     def test_page_hides_internal_cache_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             md_path, dirs = self._draft(Path(tmp))

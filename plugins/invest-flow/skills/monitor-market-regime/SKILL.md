@@ -81,7 +81,7 @@ python plugins/invest-flow/skills/monitor-market-regime/scripts/render_regime_ht
   --report output/monitor/monitor-market-regime-SOX-2026-12-22.md
 ```
 
-- 同一次运行会写出与 HTML **同名**的快照 JSON（如 `…-SOX-2026-12-22(1).html` 配 `…-SOX-2026-12-22(1).json`），内容与 `build_regime.py --format json` 同结构，截止日与该页面一致，供网站发布等下游程序读取，不必从 HTML 反解析。`conclusion.authored` 标明页面上的「核心结论」是否已由 agent 改写；仍是脚本初稿时为 `false`。
+- 同一次运行会写出与 HTML **同名**的快照 JSON（如 `…-SOX-2026-12-22(1).html` 配 `…-SOX-2026-12-22(1).json`），内容与 `build_regime.py --format json` 同结构，截止日与该页面一致，供网站发布等下游程序读取，不必从 HTML 反解析。`conclusion.authored` 标明页面上的「核心结论」是否已由 agent 改写；仍是脚本初稿时为 `false`。`history` 只由渲染脚本写入，供网站主页使用：历次牛熊分段、已结束牛市 / 熊市的次数与中位幅度、近 10 年周收盘与 P/E、近 156 周宽度比率，截止日均与页面一致；它体积大，写报告时不必读取。
 
 - `--report` 模式按报告头部隐藏标记 `<!-- regime-inputs: … -->`（无标记的旧报告退回 `行情数据截至`）钉住原报告的行情 / 宽度截止日重建快照，缓存后续更新也不会让 HTML 与所链 `.md` 结论错位；显式传入的 `--as-of` 等参数优先。
 - 也支持直接传 `--code SOX` 或 `--snapshot-json <path>`；此时自动链接同日、同行情截止日的 `monitor-market-regime-{CODE}-{YYYY-MM-DD}.md`（取最新修订版）。缺数据时显示「无数据」占位，且不挂该维度的子报告链接；子报告链接只取分析日及之前的文件。
