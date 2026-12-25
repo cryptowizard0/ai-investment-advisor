@@ -10,19 +10,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 import sys
-import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
-GPU_SCRIPTS = SKILL_DIR.parent / "monitor-gpu-rental" / "scripts"
-if str(GPU_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(GPU_SCRIPTS))
+for _skill in ("market-data-router", "monitor-gpu-rental"):
+    _scripts = str(SKILL_DIR.parent / _skill / "scripts")
+    if _scripts not in sys.path:
+        sys.path.insert(0, _scripts)
+import cache_paths  # noqa: E402
 import gpu_rental as gr  # noqa: E402
 
 INDICATORS = SKILL_DIR / "assets" / "indicators.json"
@@ -39,6 +39,7 @@ IPO_TICKER, IPO_PRICE = "ANT", 83.0
 NOT_DUE = 3  # exit code of `due` when the last run is too recent
 
 Row = dict[str, Any]
+Zones = tuple[tuple[int, str], ...]  # (floor, code), highest first; other monitors pass their own
 
 
 # --------------------------------------------------------------- definitions
@@ -75,8 +76,8 @@ def weighted(rows: list[Row]) -> float:
     return round(sum(r["score"] * r["weight"] for r in rows) / total, 1)
 
 
-def zone(score: float) -> str:
-    return next(code for floor, code in ZONES if score >= floor)
+def zone(score: float, zones: Zones = ZONES) -> str:
+    return next(code for floor, code in zones if score >= floor)
 
 
 def value_text(value: float, indicator: Row) -> str:
@@ -92,10 +93,7 @@ def load_readings(path: Path) -> list[Row]:
 
 
 def save_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, suffix=".tmp") as handle:
-        handle.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-    os.replace(handle.name, path)
+    cache_paths.write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def runs(readings: list[Row], indicators: list[Row], as_of: str | None = None) -> dict[str, dict[str, Row]]:
@@ -149,7 +147,8 @@ def validate_rows(rows: Any, run_date: date, indicators: list[Row], previous: di
 
 # ------------------------------------------------------------------ analysis
 
-def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict[str, Any] | None:
+def summarize(readings: list[Row], indicators: list[Row], run_date: str,
+              zones: Zones = ZONES) -> dict[str, Any] | None:
     """Every number the report shows, for one run and the run before it."""
     history = runs(readings, indicators, run_date)
     if run_date not in history:
@@ -195,7 +194,7 @@ def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict
         "as_of": max(r["asof"] for r in now), "oldest": min(r["asof"] for r in now),
         "composite": composite, "previous": previous,
         "change": None if previous is None else round(composite - previous, 1),
-        "zone": zone(composite), "previous_zone": None if previous is None else zone(previous),
+        "zone": zone(composite, zones), "previous_zone": None if previous is None else zone(previous, zones),
         "stale_weight": round(sum(r["weight"] for r in now if r["stale"]) / total * 100),
         "pillars": pillars, "indicators": now, "movers": [r["id"] for r in movers[:2]],
         "history": [[day, weighted(scored(day))] for day in days],

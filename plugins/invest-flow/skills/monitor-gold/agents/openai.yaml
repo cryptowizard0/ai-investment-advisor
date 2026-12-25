@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gold Risk Monitor"
+  short_description: "Seven-indicator weekly gold risk score, with a plain-language HTML page"
+  default_prompt: "Use $monitor-gold to update the gold risk report."

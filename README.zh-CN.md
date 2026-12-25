@@ -144,7 +144,7 @@ codex plugin remove invest-flow@investflow-local && codex plugin marketplace rem
 <details>
 <summary><strong>工作区边界与 Python 环境</strong></summary>
 
-- **远程插件与本地仓库边界**：纯 Prompt 研判类技能安装后可在任意目录直接运行；涉及配套 Python 脚本、共享缓存 `output/cache/market-data/` 或本地阅读器的技能（如 `monitor-index-*`、`monitor-nhnl-bottom`、`monitor-market-regime`、`monitor-gpu-rental`、`monitor-ai-capex`、`chain-alpha-position-plan`、`market-data-router`、`research-reportify`、`output-report-index`），推荐在 clone 后的本仓库目录内运行。
+- **远程插件与本地仓库边界**：纯 Prompt 研判类技能安装后可在任意目录直接运行；涉及配套 Python 脚本、共享缓存 `output/cache/market-data/` 或本地阅读器的技能（如 `monitor-index-*`、`monitor-nhnl-bottom`、`monitor-market-regime`、`monitor-gpu-rental`、`monitor-ai-capex`、`monitor-gold`、`chain-alpha-position-plan`、`market-data-router`、`research-reportify`、`output-report-index`），推荐在 clone 后的本仓库目录内运行。
 - **Python 依赖**：原生安装与 `./install.sh` 均不创建 `.venv`。如需运行带脚本的技能，请按需准备 `.venv` 并安装 `yfinance pandas requests pyyaml`。
 - **行情密钥与联网检索**：从 `.env_example` 复制生成 `.env` 以配置外部行情 API 密钥；需要联网调研时，技能默认优先调用当前会话已安装的 Firecrawl 技能，不可用时回退至内置网页搜索或浏览器工具。
 
@@ -211,7 +211,7 @@ flowchart LR
 | `monitor-market-regime` | 周期或宽度更新后 | 指数只读周期综合判断：融合牛熊周期、市场宽度与 10 年估值，内置 27 格冲突矩阵、价位梯子与离线 HTML 看板。 |
 | `monitor-gpu-rental` | 每周 | H100/H200/B200/B300 算力租金监控，交叉核对 Silicon Data 与 Ornn 双指数，输出 HTML 网页与 `.json` 快照。 |
 | `monitor-ai-capex` | 每三天 | 融资、算力需求、回报三大支柱共 8 项指标的 AI 资本开支风险系数（30/50/70 分区、跨区预警、HTML 网页与 `.json` 快照）。 |
-| `monitor-gold` | 每周 / 宏观事件 | 黄金趋势、实际利率与宏观驱动、0–100 泡沫风险评分与止损框架。 |
+| `monitor-gold` | 每周 / 宏观事件 | 实际利率、持仓、白银、期货溢价、黄金/标普共 7 项指标的黄金风险分（30/60/80 分区、HTML 网页与 `.json` 快照）；操作建议只在 `.md`。 |
 | `monitor-chain-alpha-delivery` | 季度财报后 | 五级兑现闸门（订单 → 产能 → 放量 → 入表 → 盈利），动态回灌 `chain-alpha` 档位并触发重算仓位。 |
 
 ### 4. 基础设施
@@ -241,6 +241,7 @@ flowchart LR
 使用 invest-flow:monitor-us-market 扫描今天的美股收盘
 使用 invest-flow:monitor-market-regime 给 SOX 和 NDX 做周期判断
 使用 invest-flow:monitor-ai-capex 更新 AI 资本开支风险监控
+使用 invest-flow:monitor-gold 更新黄金风险监控
 ```
 
 ---
@@ -265,8 +266,8 @@ flowchart LR
 output/
 ├── chain-alpha/            # Chain Alpha 产业链选股报告
 ├── research/               # 单股研究报告
-├── monitor/                # 市场、指数、算力租金与资本开支报告 + 配套 HTML 速览页与 JSON 快照
-├── cache/market-data/      # 共享日线、指数收盘、估值、宽度、租金与资本开支缓存（可用 INVESTFLOW_CACHE_DIR 覆盖）
+├── monitor/                # 市场、指数、算力租金、资本开支与黄金报告 + 配套 HTML 速览页与 JSON 快照
+├── cache/market-data/      # 共享日线、指数收盘、估值、宽度、租金、资本开支与黄金缓存（可用 INVESTFLOW_CACHE_DIR 覆盖）
 ├── index.md                # 被动生成的 Markdown 报告索引
 └── index.html              # 被动生成的旧版静态报告索引页
 ```

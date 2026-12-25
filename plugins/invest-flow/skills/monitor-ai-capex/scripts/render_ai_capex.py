@@ -12,7 +12,7 @@ import json
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,6 +29,8 @@ STATES = {  # label, meaning, page tone
     "alert": ("警戒", "压力已经不小，开支有放慢的可能", "warn"),
     "danger": ("高危", "压力很大，开支很可能要砍", "down"),
 }
+States = dict[str, tuple[str, str, str]]
+Renderer = Callable[[dict[str, Any], dict[str, Any], str], str]
 VIEWS = {"降温": -1, "持平": 0, "升温": 1}
 VIEW_TONE = {"降温": ("up", "▼"), "持平": ("flat", "→"), "升温": ("down", "▲")}
 DISCLAIMER = "综合系数是按固定规则算出的风险读数，界线是经验值，没有经过历史回测。本页仅供研究参考，不构成投资建议。"
@@ -69,15 +71,15 @@ def points_text(value: float | None) -> str:
     return "持平" if value == 0 else f"{value:+g}".replace("-", "−")
 
 
-def crossing(summary: dict[str, Any]) -> str | None:
+def crossing(summary: dict[str, Any], states: States) -> str | None:
     if summary["previous_zone"] in (None, summary["zone"]):
         return None
-    return f"【区间变化】{STATES[summary['previous_zone']][0]} → {STATES[summary['zone']][0]}"
+    return f"【区间变化】{states[summary['previous_zone']][0]} → {states[summary['zone']][0]}"
 
 
-def edge_text(summary: dict[str, Any]) -> str:
+def edge_text(summary: dict[str, Any], zones: ac.Zones) -> str:
     """Say so when the score sits next to a zone line: one reading could flip the label."""
-    line = min((floor for floor, _ in ac.ZONES if floor), key=lambda v: abs(summary["composite"] - v))
+    line = min((floor for floor, _ in zones if floor), key=lambda v: abs(summary["composite"] - v))
     return f"离 {line} 的分界不到 {EDGE} 分，一个读数变化就可能换区间" if abs(summary["composite"] - line) < EDGE else ""
 
 
@@ -111,7 +113,8 @@ def rule_lines() -> list[str]:
 def render_markdown(summary: dict[str, Any], notes: dict[str, Any], html_name: str) -> str:
     label, meaning, _ = STATES[summary["zone"]]
     by_id = {r["id"]: r for r in summary["indicators"]}
-    edge = f"{edge_text(summary)}。" if edge_text(summary) else ""
+    edge = edge_text(summary, ac.ZONES)
+    edge = f"{edge}。" if edge else ""
     numbers = iter("一二三四五六")
 
     def heading(title: str) -> list[str]:
@@ -119,7 +122,7 @@ def render_markdown(summary: dict[str, Any], notes: dict[str, Any], html_name: s
 
     out = [f"# AI 资本开支风险监控（{notes['analysis_date']}）", "",
            f"> 最新读数 {summary['as_of']} ｜ 最旧读数 {summary['oldest']} ｜ [网页版]({quote(html_name)})", ""]
-    if crossed := crossing(summary):
+    if crossed := crossing(summary, STATES):
         out += [f"**{crossed}**", ""]
     out += [f"**综合系数 {summary['composite']:g} / 100，{label}**：{meaning}。{compare_text(summary)}。{edge}", "",
             f"**{notes['headline'].replace('**', '')}**", ""]
@@ -167,8 +170,8 @@ def ruler(row: dict[str, Any], key: str) -> str:
 
 # ---------------------------------------------------------------------- html
 
-def score_tone(score: float) -> str:
-    return f"z-{ac.zone(score)}"
+def score_tone(score: float, zones: ac.Zones) -> str:
+    return f"z-{ac.zone(score, zones)}"
 
 
 def change_span(value: float | None) -> str:
@@ -180,18 +183,19 @@ def change_span(value: float | None) -> str:
     return f'<span class="{tone}">{arrow} {points_text(value)}</span>'
 
 
-def gauge(summary: dict[str, Any]) -> str:
+def gauge(summary: dict[str, Any], states: States, zones: ac.Zones, name: str) -> str:
     score = summary["composite"]
+    tops = [100, *(floor for floor, _ in zones)]
+    widths = [(code, top - floor) for (floor, code), top in zip(zones, tops)][::-1]
     previous = (f'<i class="was" style="left:{summary["previous"]:g}%" title="上次 {summary["previous"]:g}"></i>'
                 if summary["previous"] is not None else "")
-    names = "".join(f'<span style="width:{width}%">{STATES[code][0]}</span>'
-                    for code, width in (("calm", 30), ("watch", 20), ("alert", 20), ("danger", 30)))
-    return (f'<div class="gauge" role="img" aria-label="综合系数 {score:g}，满分 100"><div class="track">'
-            f'<b class="z-calm"></b><b class="z-watch"></b><b class="z-alert"></b><b class="z-danger"></b>'
+    names = "".join(f'<span style="width:{width}%">{states[code][0]}</span>' for code, width in widths)
+    track = "".join(f'<b class="z-{code}" style="flex:{width}"></b>' for code, width in widths)
+    return (f'<div class="gauge" role="img" aria-label="{name} {score:g}，满分 100"><div class="track">{track}'
             f'{previous}<i class="now" style="left:{score:g}%"></i></div><div class="names">{names}</div></div>')
 
 
-def trend(history: list[list[Any]]) -> str:
+def trend(history: list[list[Any]], zones: ac.Zones, name: str) -> str:
     if len(history) < 2:
         return ""
     first, last = (date.fromisoformat(history[i][0]) for i in (0, -1))
@@ -199,61 +203,79 @@ def trend(history: list[list[Any]]) -> str:
     points = [((date.fromisoformat(day) - first).days / span * 100, score, day) for day, score in history]
     line = " ".join(f"{x:.2f},{100 - y:g}" for x, y, _ in points)
     dots = "".join(f'<i style="left:{x:.2f}%;bottom:{y:g}%" title="{day}：{y:g}"></i>' for x, y, day in points)
-    marks = "".join(f'<span style="bottom:{v}%">{v}</span>' for v in (30, 50, 70))
-    return (f'<h3>历次综合系数</h3><div class="trend"><div class="plot">{marks}'
+    marks = "".join(f'<span style="bottom:{v}%">{v}</span>' for v, _ in reversed(zones) if v)
+    return (f'<h3>历次{name}</h3><div class="trend"><div class="plot">{marks}'
             f'<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="{line}"/></svg>{dots}</div>'
             f'<div class="ends"><span>{history[0][0]}</span><span>{history[-1][0]}</span></div></div>')
 
 
-def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) -> str:
-    label, meaning, tone = STATES[summary["zone"]]
+def mover_cards(summary: dict[str, Any], comments: dict[str, str], name: str) -> str:
+    if summary["previous"] is None:
+        return ""
     by_id = {r["id"]: r for r in summary["indicators"]}
-    comments = notes["comments"]
-    edge = f"<b>{edge_text(summary)}。</b>" if edge_text(summary) else ""
-    warnings = "".join(f'<p class="stale">{esc(text)}</p>' for text in (crossing(summary), stale_text(summary)) if text)
+    cards = "".join(
+        f'<div class="card"><div class="card-head"><span>{esc(r["name"])}</span>'
+        f'<span>拉动{name} {change_span(r["impact"])}</span></div>'
+        f'<div class="range">{esc(r["previous_text"])} → {esc(r["value_text"])}</div><p>{bold(comments[r["id"]])}</p></div>'
+        for r in (by_id[i] for i in summary["movers"]))
+    return (f'<h3>变化最大的两个指标</h3><div class="cards">{cards}</div>' if cards
+            else '<p class="hint">和上次相比，没有指标的分数发生变化。</p>')
 
-    tiles = "".join(
+
+def pillar_tiles(summary: dict[str, Any], zones: ac.Zones) -> str:
+    return "".join(
         f'<div class="tile"><div class="tile-name">{esc(p["name"])} · 占 {p["share"]:g}%</div>'
         f'<div class="price">{p["score"]:g}<small>{change_span(p["change"])}</small></div>'
-        f'<div class="bar"><b class="{score_tone(p["score"])}" style="width:{p["score"]:g}%"></b></div></div>'
+        f'<div class="bar"><b class="{score_tone(p["score"], zones)}" style="width:{p["score"]:g}%"></b></div></div>'
         for p in summary["pillars"])
 
-    movers = ""
-    if summary["previous"] is not None:
-        cards = "".join(
-            f'<div class="card"><div class="card-head"><span>{esc(r["name"])}</span>'
-            f'<span>拉动系数 {change_span(r["impact"])}</span></div>'
-            f'<div class="range">{esc(r["previous_text"])} → {esc(r["value_text"])}</div><p>{bold(comments[r["id"]])}</p></div>'
-            for r in (by_id[i] for i in summary["movers"]))
-        movers = (f'<h3>变化最大的两个指标</h3><div class="cards">{cards}</div>' if cards
-                  else '<p class="hint">和上次相比，没有指标的分数发生变化。</p>')
 
-    groups = []
-    for p in summary["pillars"]:
-        items = "".join(
-            f'<li><div class="ind-top"><span class="ind-name">{esc(r["name"])}</span>'
-            f'<b class="ind-value">{esc(r["value_text"])}</b></div>'
-            f'<div class="ind-bar"><div class="bar"><b class="{score_tone(r["score"])}" style="width:{r["score"]}%"></b></div>'
-            f'<span>风险 {r["score"]} {change_span(r["score_change"])}</span></div>'
-            f'<p>{bold(comments[r["id"]])}</p><small>{esc(r["desc"])}<br>'
-            f'<a href="{esc(r["url"])}" target="_blank" rel="noopener">{esc(r["source"])}</a> · {r["asof"]}'
-            f'{"".join(f" · {t}" for t in tags(r))}</small></li>'
-            for r in summary["indicators"] if r["pillar"] == p["name"])
-        groups.append(f'<h4>{esc(p["name"])}</h4><ul class="inds">{items}</ul>')
-
-    verdicts = "".join(
-        f'<div class="card"><div class="card-head"><span>{esc(v["target"])}</span>'
-        f'<span class="pill {VIEW_TONE[v["view"]][0]}">{VIEW_TONE[v["view"]][1]} 风险{v["view"]}</span></div>'
-        f'<p>{bold(v["reason"])}</p><p class="hint">{base.CHANGE_TEXT[v["change"]]}</p>'
-        f'<details><summary>什么情况会改判</summary><p><b>风险升温：</b>{bold(v["up_if"])}<br>'
-        f'<b>风险降温：</b>{bold(v["down_if"])}</p></details></div>' for v in notes["verdicts"])
-
+def method_details(summary: dict[str, Any], notes: dict[str, Any], rules: list[str]) -> str:
+    """The folded section at the end of the page: rules, rulers, other sources."""
     rulers = "".join(f'<tr><td>{esc(r["name"])}</td><td>{r["share"]:g}%</td><td>{ruler(r, "risk_low")}</td>'
                      f'<td>{ruler(r, "risk_high")}</td></tr>' for r in summary["indicators"])
     sources = "".join(f'<li><a href="{esc(s["url"])}" target="_blank" rel="noopener">{esc(s["title"])}</a></li>'
                       for s in notes.get("sources", []))
     missing = f'<li>没查到或没核实：{esc("；".join(notes["missing"]))}</li>' if notes.get("missing") else ""
     extra = f"<h4>其他来源</h4><ul>{sources}{missing}</ul>" if sources or missing else ""
+    return f"""<details class="more"><summary>怎么算的、标尺与来源</summary>
+<h4>口径</h4><ul>{"".join(f"<li>{esc(line)}</li>" for line in rules)}</ul>
+<h4>每个指标的标尺</h4><div class="scroll"><table><thead><tr><th>指标</th><th>权重</th><th>安全线（0 分）</th><th>风险线（100 分）</th></tr></thead>
+<tbody>{rulers}</tbody></table></div>{extra}</details>"""
+
+
+def indicator_item(row: dict[str, Any], comment: str, marks: list[str], zones: ac.Zones) -> str:
+    also = "".join(f' · <a href="{esc(s["url"])}" target="_blank" rel="noopener">{esc(s["title"])}</a>' for s in row.get("also", []))
+    return (f'<li><div class="ind-top"><span class="ind-name">{esc(row["name"])}</span>'
+            f'<b class="ind-value">{esc(row["value_text"])}</b></div>'
+            f'<div class="ind-bar"><div class="bar"><b class="{score_tone(row["score"], zones)}" style="width:{row["score"]}%"></b></div>'
+            f'<span>风险 {row["score"]} {change_span(row["score_change"])}</span></div>'
+            f'<p>{bold(comment)}</p><small>{esc(row["desc"])}<br>'
+            f'<a href="{esc(row["url"])}" target="_blank" rel="noopener">{esc(row["source"])}</a>{also} · {row["asof"]}'
+            f'{"".join(f" · {t}" for t in marks)}</small></li>')
+
+
+def verdict_cards(verdicts: list[dict[str, Any]]) -> str:
+    return "".join(
+        f'<div class="card"><div class="card-head"><span>{esc(v["target"])}</span>'
+        f'<span class="pill {VIEW_TONE[v["view"]][0]}">{VIEW_TONE[v["view"]][1]} 风险{v["view"]}</span></div>'
+        f'<p>{bold(v["reason"])}</p><p class="hint">{base.CHANGE_TEXT[v["change"]]}</p>'
+        f'<details><summary>什么情况会改判</summary><p><b>风险升温：</b>{bold(v["up_if"])}<br>'
+        f'<b>风险降温：</b>{bold(v["down_if"])}</p></details></div>' for v in verdicts)
+
+
+def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) -> str:
+    label, meaning, tone = STATES[summary["zone"]]
+    comments = notes["comments"]
+    edge = edge_text(summary, ac.ZONES)
+    edge = f"<b>{edge}。</b>" if edge else ""
+    warnings = "".join(f'<p class="stale">{esc(text)}</p>' for text in (crossing(summary, STATES), stale_text(summary)) if text)
+
+    groups = []
+    for p in summary["pillars"]:
+        items = "".join(indicator_item(r, comments[r["id"]], tags(r), ac.ZONES)
+                        for r in summary["indicators"] if r["pillar"] == p["name"])
+        groups.append(f'<h4>{esc(p["name"])}</h4><ul class="inds">{items}</ul>')
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -266,17 +288,14 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], md_name: str) ->
 <div class="verdict {tone}"><div class="verdict-icon">{icon(tone, 28)}</div><div><div class="verdict-title">{label}</div>
 <div class="verdict-lead">{bold(notes["headline"])}</div><div class="verdict-sub">{meaning}。</div></div></div>
 <div class="score"><div class="score-num">{summary["composite"]:g}<small>/ 100</small></div>
-<div class="score-side">{gauge(summary)}<p class="hint">综合系数，越高越危险。{compare_text(summary)}。{edge}</p></div></div>
-<div class="tiles three">{tiles}</div>
+<div class="score-side">{gauge(summary, STATES, ac.ZONES, "综合系数")}<p class="hint">综合系数，越高越危险。{compare_text(summary)}。{edge}</p></div></div>
+<div class="tiles three">{pillar_tiles(summary, ac.ZONES)}</div>
 <h3>一分钟结论</h3><ol class="takeaways">{numbered([(p["text"], p.get("detail")) for p in notes["points"]])}</ol>
-{movers}{trend(summary["history"])}
-<h3>接下来怎么看</h3><div class="cards three">{verdicts}</div>
+{mover_cards(summary, comments, "系数")}{trend(summary["history"], ac.ZONES, "综合系数")}
+<h3>接下来怎么看</h3><div class="cards three">{verdict_cards(notes["verdicts"])}</div>
 <h3>八个指标</h3>{"".join(groups)}
 <h3>接下来盯三件事</h3><ol class="takeaways three">{numbered([(w, None) for w in notes["watch"]])}</ol>
-<details class="more"><summary>怎么算的、标尺与来源</summary>
-<h4>口径</h4><ul>{"".join(f"<li>{esc(line)}</li>" for line in rule_lines())}</ul>
-<h4>每个指标的标尺</h4><div class="scroll"><table><thead><tr><th>指标</th><th>权重</th><th>安全线（0 分）</th><th>风险线（100 分）</th></tr></thead>
-<tbody>{rulers}</tbody></table></div>{extra}</details></section>
+{method_details(summary, notes, rule_lines())}</section>
 <footer>{DISCLAIMER}</footer></main></body></html>
 """
 
@@ -286,7 +305,7 @@ CSS = """
 b.z-calm{background:var(--good)}b.z-watch{background:#8fb339}b.z-alert{background:var(--warning)}b.z-danger{background:var(--critical)}
 .score{display:flex;gap:22px;align-items:center;margin:4px 0 14px}.score-num{flex:none;font-size:46px;font-weight:680;line-height:1.1;font-variant-numeric:tabular-nums}
 .score-num small{font-size:14px;font-weight:400;color:var(--muted);margin-left:6px}.score-side{flex:1;min-width:0}
-.track{position:relative;display:flex;gap:2px;height:10px}.track b{border-radius:3px}.track b:nth-of-type(1),.track b:nth-of-type(4){flex:30}.track b:nth-of-type(2),.track b:nth-of-type(3){flex:20}
+.track{position:relative;display:flex;gap:2px;height:10px}.track b{border-radius:3px}
 .track i{position:absolute;top:-5px;width:4px;height:20px;margin-left:-2px;border-radius:2px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}.track i.was{opacity:.35}
 .names{display:flex;margin-top:7px;font-size:12px;color:var(--muted)}.names span{text-align:center}
 .tiles.three,.cards.three{grid-template-columns:repeat(3,minmax(0,1fr))}.price small{font-size:13px;font-weight:400;margin-left:8px}
@@ -306,6 +325,26 @@ b.z-calm{background:var(--good)}b.z-watch{background:#8fb339}b.z-alert{backgroun
 
 
 # ----------------------------------------------------------------------- CLI
+
+def write_report(out_dir: Path, prefix: str, summary: dict[str, Any], notes: dict[str, Any], states: States,
+                 markdown: Renderer, page: Renderer, private: tuple[str, ...] = ()) -> None:
+    """Compare with the previous snapshot, then write the matched set; ``private`` notes stay out of the snapshot."""
+    day = notes["analysis_date"]
+    before, views = base.previous_views(out_dir, day, prefix)
+    for v in notes["verdicts"]:
+        v["change"] = base.view_change(v["view"], views.get(v["target"]), VIEWS)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = base.unique_stem(out_dir, f"{prefix}-{day}")
+    paths = {ext: out_dir / f"{stem}.{ext}" for ext in ("md", "html", "json")}
+    paths["md"].write_text(markdown(summary, notes, paths["html"].name), encoding="utf-8")
+    paths["html"].write_text(page(summary, notes, paths["md"].name), encoding="utf-8")
+    ac.save_json(paths["json"], {
+        "schema_version": 1, "analysis_date": day, "data_date": summary["as_of"], "state": summary["zone"],
+        "state_label": states[summary["zone"]][0], "compared_with": before, "summary": summary,
+        "notes": {k: v for k, v in notes.items() if k not in private}})
+    for path in paths.values():
+        print(path)
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -331,20 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.cache} 里没有 {day} 的完整读数，请先运行 ai_capex.py record", file=sys.stderr)
         return 1
 
-    before, views = base.previous_views(args.out_dir, day, PREFIX)
-    for v in notes["verdicts"]:
-        v["change"] = base.view_change(v["view"], views.get(v["target"]), VIEWS)
-
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    stem = base.unique_stem(args.out_dir, f"{PREFIX}-{day}")
-    paths = {ext: args.out_dir / f"{stem}.{ext}" for ext in ("md", "html", "json")}
-    paths["md"].write_text(render_markdown(summary, notes, paths["html"].name), encoding="utf-8")
-    paths["html"].write_text(render_html(summary, notes, paths["md"].name), encoding="utf-8")
-    ac.save_json(paths["json"], {
-        "schema_version": 1, "analysis_date": day, "data_date": summary["as_of"], "state": summary["zone"],
-        "state_label": STATES[summary["zone"]][0], "compared_with": before, "summary": summary, "notes": notes})
-    for path in paths.values():
-        print(path)
+    write_report(args.out_dir, PREFIX, summary, notes, STATES, render_markdown, render_html)
     return 0
 
 

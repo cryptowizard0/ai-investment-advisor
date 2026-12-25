@@ -1,0 +1,51 @@
+[
+  {
+    "id": "real_yield", "name": "10 年期实际利率", "pillar": "利率侵蚀", "weight": 15,
+    "risk_low": 0, "risk_high": 2.5, "unit": "%", "digits": 2, "max_age_days": 7, "valid": [-3, 8],
+    "params": {"column": "10 YR"},
+    "desc": "买美国国债，扣掉通胀后每年还能赚多少。黄金不付利息，这个数越高，拿着黄金越吃亏。",
+    "how": "美国财政部每日实际收益率曲线的 10 年期。"
+  },
+  {
+    "id": "real_yield_30d", "name": "实际利率 30 天变化", "pillar": "利率侵蚀", "weight": 15,
+    "risk_low": -50, "risk_high": 50, "unit": "bp", "digits": 0, "signed": true, "max_age_days": 7, "valid": [-300, 300],
+    "params": {"column": "10 YR", "days": 30},
+    "desc": "上面这个利率一个月里变了多少，100bp 等于 1 个百分点。涨得越快，对金价的压力越大。",
+    "how": "同一条曲线：最新值减去 30 个日历日前（当天没有数据则取更早最近一天）的值。起点从最新数据日往回数，不从运行日数。"
+  },
+  {
+    "id": "mm_net_pct", "name": "对冲基金净多头分位", "pillar": "多头拥挤", "weight": 30,
+    "risk_low": 50, "risk_high": 95, "unit": " 分位", "digits": 0, "max_age_days": 14, "valid": [0, 100],
+    "params": {"contract": "088691", "years": 5},
+    "desc": "对冲基金押注金价上涨的净仓，占全部期货持仓的比例，在过去 5 年里排第几。越靠近 100，车上的人越挤。",
+    "how": "CFTC 分类持仓报告（仅期货），COMEX 黄金：（Managed Money 多头 − 空头）÷ 总持仓，再取 5 年分位。固定用占比，不用手数：同一期数据两种口径能差近 20 个分位。"
+  },
+  {
+    "id": "gold_silver", "name": "金银比", "pillar": "白银投机", "weight": 10,
+    "risk_low": 85, "risk_high": 65, "unit": "", "digits": 1, "max_age_days": 7, "valid": [15, 200],
+    "params": {"gold": "GC=F", "silver": "SI=F"},
+    "desc": "一盎司黄金能换几盎司白银。行情后段资金常去追白银，比值会掉得很快，所以越低越危险。",
+    "how": "Yahoo 连续合约同一天的收盘价相除。"
+  },
+  {
+    "id": "silver_lead", "name": "白银比黄金多涨多少", "pillar": "白银投机", "weight": 10,
+    "risk_low": 0, "risk_high": 10, "unit": " 个百分点", "digits": 1, "signed": true, "max_age_days": 7, "valid": [-50, 50],
+    "params": {"sessions": 5, "gold_contracts": ["GC", "GJMQVZ"], "silver_contracts": ["SI", "HKNUZ"]},
+    "desc": "最近 5 个交易日，白银涨幅减去黄金涨幅。白银突然大幅领先，往往是投机资金在追高。",
+    "how": "两边都用同一张主力合约首尾相比。不用连续合约：换月那天会把合约之间的价差算成涨跌。"
+  },
+  {
+    "id": "futures_excess", "name": "期货多出来的溢价", "pillar": "期货溢价", "weight": 10,
+    "risk_low": 0, "risk_high": 2, "unit": " 个百分点", "digits": 2, "signed": true, "max_age_days": 7, "valid": [-15, 25],
+    "params": {"gold_contracts": ["GC", "GJMQVZ"], "column": "2 Mo"},
+    "desc": "远一期黄金期货比近一期贵多少，折成年率，再减去同期国债利率。剩下的才是愿意多付的钱。",
+    "how": "（次近月 ÷ 近月 − 1）× 365 ÷ 两个交割月首日相隔天数，减去财政部 2 个月期国债利率。两张主力合约总是相隔约两个月，所以固定用 2 个月期。"
+  },
+  {
+    "id": "gold_spx", "name": "黄金相对美股的分位", "pillar": "相对估值", "weight": 10,
+    "risk_low": 50, "risk_high": 95, "unit": " 分位", "digits": 0, "max_age_days": 7, "valid": [0, 100],
+    "params": {"gold": "GC=F", "index": "SPX", "years": 10},
+    "desc": "金价除以标普 500 点位，在过去 10 年里排第几。越靠近 100，黄金相对美股越贵。",
+    "how": "Yahoo 黄金连续合约收盘价 ÷ 共享缓存里的标普 500 收盘价，只取两边都有的日期，再取 10 年分位。"
+  }
+]
