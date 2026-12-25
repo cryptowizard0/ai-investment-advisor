@@ -39,6 +39,7 @@ IPO_TICKER, IPO_PRICE = "ANT", 83.0
 NOT_DUE = 3  # exit code of `due` when the last run is too recent
 
 Row = dict[str, Any]
+Zones = tuple[tuple[int, str], ...]  # (floor, code), highest first; other monitors pass their own
 
 
 # --------------------------------------------------------------- definitions
@@ -75,8 +76,8 @@ def weighted(rows: list[Row]) -> float:
     return round(sum(r["score"] * r["weight"] for r in rows) / total, 1)
 
 
-def zone(score: float) -> str:
-    return next(code for floor, code in ZONES if score >= floor)
+def zone(score: float, zones: Zones = ZONES) -> str:
+    return next(code for floor, code in zones if score >= floor)
 
 
 def value_text(value: float, indicator: Row) -> str:
@@ -149,7 +150,8 @@ def validate_rows(rows: Any, run_date: date, indicators: list[Row], previous: di
 
 # ------------------------------------------------------------------ analysis
 
-def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict[str, Any] | None:
+def summarize(readings: list[Row], indicators: list[Row], run_date: str,
+              zones: Zones = ZONES) -> dict[str, Any] | None:
     """Every number the report shows, for one run and the run before it."""
     history = runs(readings, indicators, run_date)
     if run_date not in history:
@@ -195,7 +197,7 @@ def summarize(readings: list[Row], indicators: list[Row], run_date: str) -> dict
         "as_of": max(r["asof"] for r in now), "oldest": min(r["asof"] for r in now),
         "composite": composite, "previous": previous,
         "change": None if previous is None else round(composite - previous, 1),
-        "zone": zone(composite), "previous_zone": None if previous is None else zone(previous),
+        "zone": zone(composite, zones), "previous_zone": None if previous is None else zone(previous, zones),
         "stale_weight": round(sum(r["weight"] for r in now if r["stale"]) / total * 100),
         "pillars": pillars, "indicators": now, "movers": [r["id"] for r in movers[:2]],
         "history": [[day, weighted(scored(day))] for day in days],
