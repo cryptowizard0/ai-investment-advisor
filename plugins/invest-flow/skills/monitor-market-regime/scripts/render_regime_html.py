@@ -462,8 +462,10 @@ def history_payload(snap: dict[str, Any], series: dict[str, Any]) -> dict[str, A
     """History behind the readings, for programs that redraw it (the site home page).
 
     Built from the chart series, so it shares every cutoff with the page and its snapshot.
-    Medians cover completed cycles only: the running one is what readers compare against them.
+    Medians cover every completed cycle in the data, the first included; the running one is what
+    readers compare against them.
     """
+    current = snap["cycle"].get("current")
     cycles = [
         {
             "kind": c["kind"],
@@ -478,6 +480,14 @@ def history_payload(snap: dict[str, Any], series: dict[str, Any]) -> dict[str, A
     ]
     if not cycles:
         return None
+    if current:
+        # Clipped cycles.json legs end at the latest close; the running cycle always ends at its extreme.
+        start, extreme = float(current["start_close"]), float(current["extreme_close"])
+        cycles[-1].update(
+            end_date=str(current["extreme_date"]),
+            end_close=round(extreme, 2),
+            return_pct=round((extreme / start - 1) * 100, 2),
+        )
 
     def median(kind: str) -> dict[str, Any]:
         moves = [abs(c["return_pct"]) for c in cycles if c["kind"] == kind and c["status"] == "completed"]
@@ -485,9 +495,10 @@ def history_payload(snap: dict[str, Any], series: dict[str, Any]) -> dict[str, A
 
     end = cc.parse_date(snap["cycle"]["data_date"])
     start = end.replace(year=end.year - HISTORY_YEARS, day=min(end.day, 28))
-    closes = _weekly_points([p for p in series["prices"] if p.date >= start])
+    closes = _weekly_points([p for p in series["prices"] if p.date >= start and math.isfinite(p.close)])
     pe_by_week = {d.isocalendar()[:2]: (d, v) for d, v in series["val_points"]}  # some sources are daily
     breadth = series["breadth_history"]
+    breadth_date = snap.get("nhnl", {}).get("data_date")  # weeks are labelled by Friday; the last may be unfinished
     return {
         "cycles": cycles,
         "bull": median("bull"),
@@ -495,16 +506,18 @@ def history_payload(snap: dict[str, Any], series: dict[str, Any]) -> dict[str, A
         "closes": [[p.date.isoformat(), round(p.close, 2)] for p in closes],
         "pe": [[d.isoformat(), round(float(v), 2)] for d, v in pe_by_week.values()],
         "breadth": (
-            [[str(day.date()), round(float(r), 4)] for day, r in breadth["ratio"].items()] if breadth is not None else []
+            [[min(str(day.date()), breadth_date), round(float(r), 4)] for day, r in breadth["ratio"].items()]
+            if breadth is not None
+            else []
         ),
     }
 
 
 def dump_snapshot(payload: dict[str, Any], history: dict[str, Any] | None) -> str:
     """Indented readings with the bulky history kept on one line."""
-    slot = "@@history@@"
-    text = json.dumps({**payload, "history": slot}, ensure_ascii=False, indent=2)
-    return text.replace(f'"{slot}"', json.dumps(history, ensure_ascii=False, separators=(",", ":"))) + "\n"
+    readings = json.dumps(payload, ensure_ascii=False, indent=2).removesuffix("\n}")
+    line = json.dumps(history, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    return f'{readings},\n  "history": {line}\n}}\n'
 
 
 # --------------------------------------------------------------------------
@@ -2205,10 +2218,11 @@ def run(argv: list[str] | None = None) -> Path:
         takeaways=takeaways,
         conclusion=conclusion,
     )
+    payload = br.snapshot_payload(snap, conclusion, authored=authored)
+    snapshot_text = dump_snapshot(payload, history_payload(snap, chart_series))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html_text, encoding="utf-8")
-    payload = br.snapshot_payload(snap, conclusion, authored=authored)
-    snapshot_path.write_text(dump_snapshot(payload, history_payload(snap, chart_series)), encoding="utf-8")
+    snapshot_path.write_text(snapshot_text, encoding="utf-8")
     return out_path
 
 

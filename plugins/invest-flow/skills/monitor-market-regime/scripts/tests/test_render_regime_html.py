@@ -1108,27 +1108,67 @@ class SnapshotJsonTests(unittest.TestCase):
             again, _ = self._render(md_path, dirs)
             self.assertEqual(again.name, "monitor-market-regime-NDX-2026-12-18(2).html")
 
+    def _long_history(self, root: Path) -> list[str]:
+        """Twelve years of closes, 200 breadth weeks and daily P/E, all running past the mid-week cutoff."""
+        cache = root / "cache"
+        days = pd.bdate_range("2014-01-01", "2026-12-18")
+        level, step, closes = 4000.0, 1.0006, []
+        for i in range(len(days)):
+            step = 0.997 if 1200 <= i < 1320 else 1.0006  # one bear of about 30%
+            level *= step
+            closes.append(level)
+        closes[days.get_loc(pd.Timestamp("2020-03-06"))] = float("nan")  # a Friday: the week's own point
+        for folder, name, column, values in (
+            ("index-cycle", "NDX-close.csv", "close", closes),
+            ("index-valuation", "NDX-pe.csv", "pe", [20 + (i % 50) / 10 for i in range(len(days))]),
+        ):
+            path = cache / folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            rows = [f"{d.date()},{v:.2f}" for d, v in zip(days, values)]
+            path.write_text("\n".join([f"date,{column}", *rows]) + "\n", encoding="utf-8")
+        _write_breadth_csv(cache / "nhnl" / "nhnl_daily_NDX.csv", date(2026, 12, 18), weeks=200, n_eligible=101)
+        (root / "monitor").mkdir()
+        return [
+            "--code", "NDX", "--cache-root", str(cache), "--monitor-dir", str(root / "monitor"),
+            "--as-of", "2026-12-16", "--analysis-date", "2026-12-16",
+        ]
+
     def test_snapshot_history_matches_the_page_cutoffs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            fx = _make_full_sox_fixture(Path(tmp))
-            out, snap = self._render(fx["regime_md"], ["--cache-root", str(fx["cache_root"])])
+            out = rrh.run(self._long_history(Path(tmp)))
+            text = out.with_suffix(".json").read_text(encoding="utf-8")
+            snap = json.loads(text, parse_constant=lambda name: self.fail(f"invalid JSON number {name}"))
             history = snap["history"]
-            current = snap["cycle"]["current"]
-            self.assertEqual(history["cycles"][-1]["kind"], current["kind"])
-            self.assertEqual(history["cycles"][-1]["start_date"], current["start_date"])
-            self.assertEqual(history["cycles"][-1]["status"], "ongoing")
-            for key, cutoff in (("closes", snap["cycle"]), ("pe", snap["valuation"])):
-                self.assertTrue(history[key])
-                self.assertEqual(history[key][-1][0], cutoff["data_date"])
-                self.assertEqual(history[key], sorted(history[key]))
+            for key in ("closes", "pe", "breadth"):  # Wednesday, although every cache runs to Friday
+                self.assertEqual(history[key][-1][0], "2026-12-16", key)
+            self.assertEqual(history["closes"][0][0], "2016-12-16")
+            self.assertGreaterEqual(history["pe"][0][0], "2016-12-16")
+            for key in ("closes", "pe"):  # one point a week, about ten years of them
                 weeks = [date.fromisoformat(day).isocalendar()[:2] for day, _ in history[key]]
                 self.assertEqual(len(weeks), len(set(weeks)))
-            self.assertLessEqual(len(history["breadth"]), rrh.HISTORY_BREADTH_WEEKS)
+                self.assertAlmostEqual(len(weeks), 522, delta=3)
+            self.assertEqual(len(history["breadth"]), 156)
             self.assertAlmostEqual(history["breadth"][-1][1], snap["nhnl"]["latest_ratio"], places=3)
             # Bulky, so it stays on one line and is rebuilt rather than reloaded.
-            text = out.with_suffix(".json").read_text(encoding="utf-8")
             self.assertEqual(sum('"history"' in line for line in text.splitlines()), 1)
             self.assertNotIn("history", rrh.load_snapshot_json(out.with_suffix(".json")))
+
+    def test_running_cycle_ends_at_its_extreme_even_from_clipped_cycles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = rrh.run(self._long_history(Path(tmp)))
+            snap = rrh.load_snapshot_json(out.with_suffix(".json"))
+            current = snap["cycle"]["current"]
+            current.update(extreme_date="2026-10-06", extreme_close=current["start_close"] * 1.5)
+            leg = {"kind": current["kind"], "status": "ongoing", "start_date": current["start_date"],
+                   "end_date": current["latest_date"], "start_close": current["start_close"], "end_close": current["latest_close"]}
+            series = {"cycles": [leg], "prices": [], "val_points": [], "breadth_history": None}
+            last = rrh.history_payload(snap, series)["cycles"][-1]
+            self.assertEqual((last["end_date"], last["return_pct"]), ("2026-10-06", 50.0))
+
+    def test_history_line_leaves_the_readings_alone(self) -> None:
+        payload = {"schema_version": 1, "conclusion": {"lines": ["@@history@@", '},"history":1}']}}
+        self.assertEqual(json.loads(rrh.dump_snapshot(payload, {"pe": []})), {**payload, "history": {"pe": []}})
+        self.assertEqual(json.loads(rrh.dump_snapshot(payload, None)), {**payload, "history": None})
 
     def test_history_medians_ignore_the_running_cycle(self) -> None:
         def leg(kind: str, start: float, end: float, status: str = "completed") -> dict:
