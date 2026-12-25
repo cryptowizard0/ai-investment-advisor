@@ -2,8 +2,8 @@
 """Build the weekly GPU rental report: Markdown, one plain-language HTML page, JSON snapshot.
 
 Every price, change and ratio is computed from the cache. The agent supplies only
-judgement and sourced context through a notes JSON (see assets/notes-template.json),
-which is checked for length and sources so the page stays short.
+sourced facts and context through a notes JSON (see assets/notes-template.json), which is
+checked for length, sources and wording: the report states readings, never a market view.
 """
 from __future__ import annotations
 
@@ -14,17 +14,21 @@ import re
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "market-data-router" / "scripts"))
 import gpu_rental as gr  # noqa: E402
+from report_wording import WordingError, require_clean  # noqa: E402
 
 DEFAULT_OUT = Path("output/monitor")
 PREFIX = "monitor-gpu-rental"
 MAX_HAN = 40
 STALE_DAYS = 3
-VIEWS = {"看跌": -1, "看平": 0, "看涨": 1}
+TRENDS = {"up": "四周上涨", "flat": "四周横盘", "down": "四周下跌", None: "数据不足"}
+PREMIUM = "H200 大内存溢价"
+READINGS = {"H100 租金": "H100", "B200 租金": "B200", PREMIUM: "H200"}
 LIGHTS = {"偏紧": "up", "中性": "flat", "转松": "down"}
 ARROWS = {"up": "▲", "down": "▼", "flat": "→", None: "·"}
 STATES = {
@@ -32,11 +36,12 @@ STATES = {
     "loose": ("算力转松", "多数显卡租金四周在跌", "down"),
     "steady": ("租金平稳", "多数显卡租金四周变化不大", "flat"),
     "mixed": ("涨跌分化", "不同显卡走势不一致", "flat"),
-    "split": ("信号打架", "两家指数的方向相反，暂不下单边结论", "warn"),
+    "split": ("信号打架", "两家指数的方向相反，暂不判断方向", "warn"),
     "unknown": ("数据不足", "历史读数不够，暂不判断方向", "flat"),
 }
 CHANGE_TEXT = {"首次": "首次判断", "不变": "较上期不变", "上调": "较上期上调", "下调": "较上期下调"}
 AGREE = {"same": "一致", "partial": "基本一致", "opposite": "方向相反", "unknown": "无法比较"}
+READING_NOTE = "走势按固定规则由四周涨跌算出，只描述已经发生的变化，不预测价格。"
 DISCLAIMER = "租金指数是报价或成交的统计值，不等于你能租到的价格。本页仅供研究参考，不构成投资建议。"
 
 
@@ -107,12 +112,17 @@ def validate_notes(notes: dict[str, Any]) -> list[str]:
     day(notes.get("analysis_date"), "analysis_date")
     text(notes.get("headline"), "headline")
     check.points()
-    for i, row in enumerate(rows("verdicts", 1, 4), 1):
-        where = f"verdicts 第 {i} 条"
-        for key in ("target", "range", "reason", "up_if", "down_if"):
+    seen = [row.get("target") for row in rows("readings", 1, len(READINGS))]
+    if len(set(map(str, seen))) != len(seen) or not set(map(str, seen)) <= READINGS.keys():
+        errors.append(f"readings target：只能是 {'、'.join(READINGS)}，且不能重复")
+    for i, row in enumerate(notes["readings"] if seen else [], 1):
+        text(row.get("fact"), f"readings 第 {i} 条 fact")
+    for i, row in enumerate(rows("forecasts", 0, 3) if "forecasts" in notes else [], 1):
+        where = f"forecasts 第 {i} 条"
+        for key in ("fact", "source", "change_if"):
             text(row.get(key), f"{where} {key}")
-        if row.get("view") not in VIEWS:
-            errors.append(f"{where} view：只能是 {'、'.join(VIEWS)}")
+        day(row.get("date"), where)
+        url(row, where)
     for i, row in enumerate(rows("signals", 2, 5), 1):
         where = f"signals 第 {i} 条"
         for key in ("name", "reading", "meaning"):
@@ -134,10 +144,17 @@ def validate_notes(notes: dict[str, Any]) -> list[str]:
     return errors
 
 
-def previous_views(out_dir: Path, analysis_date: str, prefix: str = PREFIX) -> tuple[str | None, dict[str, str]]:
-    """Views from the newest snapshot of an earlier day (highest revision wins)."""
+def verdict_views(snap: dict[str, Any]) -> dict[str, str]:
+    return {row["target"]: row["view"] for row in snap["notes"]["verdicts"]}
+
+
+def previous_views(
+    out_dir: Path, analysis_date: str, prefix: str = PREFIX,
+    extract: Callable[[dict[str, Any]], dict[str, Any]] = verdict_views,
+) -> tuple[str | None, dict[str, Any]]:
+    """What ``extract`` reads from the newest snapshot of an earlier day (highest revision wins)."""
     best: tuple[str, int] | None = None
-    views: dict[str, str] = {}
+    views: dict[str, Any] = {}
     for path in out_dir.glob(f"{prefix}-*.json"):
         match = re.fullmatch(rf"{prefix}-(\d{{4}}-\d\d-\d\d)(?:\((\d+)\))?", path.stem)
         if not match or match[1] >= analysis_date:
@@ -146,8 +163,7 @@ def previous_views(out_dir: Path, analysis_date: str, prefix: str = PREFIX) -> t
         if best and rank <= best:
             continue
         try:
-            rows = json.loads(path.read_text(encoding="utf-8"))["notes"]["verdicts"]
-            found = {row["target"]: row["view"] for row in rows}
+            found = extract(json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError, KeyError, TypeError):
             print(f"跳过无法读取的旧快照：{path}", file=sys.stderr)
             continue
@@ -155,7 +171,7 @@ def previous_views(out_dir: Path, analysis_date: str, prefix: str = PREFIX) -> t
     return (best[0] if best else None), views
 
 
-def view_change(view: str, previous: str | None, views: dict[str, int] = VIEWS) -> str:
+def view_change(view: str, previous: str | None, views: dict[str, int]) -> str:
     if previous not in views:
         return "首次"
     delta = views[view] - views[previous]
@@ -195,6 +211,49 @@ def state_text(summary: dict[str, Any]) -> tuple[str, str, str]:
     return label, meaning, tone
 
 
+def reading_rows(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Reading, four-week change and trend of each fixed target, all computed from the cache."""
+    gpus = {g["gpu"]: g for g in summary["gpus"]}
+    rows: dict[str, dict[str, Any]] = {}
+    for target, name in READINGS.items():
+        if name not in gpus:
+            continue
+        gpu = gpus[name]
+        if target != PREMIUM:
+            rows[target] = {"value": usd(gpu["price"]), "month": signed(gpu["month"]), "trend": gpu["trend"]}
+            continue
+        now, base = summary["ratios"]["h200_premium"], gpus.get("H100")
+        if now is None:
+            continue
+        change = None
+        # Ornn changes compare 7-day means, which cannot be undone into a price four weeks ago.
+        if summary["primary"] == "silicondata" and None not in (gpu["month"], base["month"]):
+            before = (gpu["price"] / (1 + gpu["month"] / 100)) / (base["price"] / (1 + base["month"] / 100))
+            change = now - (before - 1) * 100
+        points = "暂无" if change is None else f"{change:+.1f} 个百分点".replace("-", "−")
+        rows[target] = {"value": f"比 H100 贵 {now:.0f}%" if now >= 0 else f"比 H100 便宜 {-now:.0f}%",
+                        "month": points, "trend": gr.direction(change, gr.TREND_FLAT)}
+    return rows
+
+
+def change_rule(target: str, trend: str | None) -> str:
+    """The fixed rule that would move this reading to another trend label."""
+    limit = f"{gr.TREND_FLAT:g} 个百分点" if target == PREMIUM else f"{gr.TREND_FLAT:g}%"
+    if trend == "up":
+        return f"四周涨幅低于 {limit}，改为横盘"
+    if trend == "down":
+        return f"四周跌幅低于 {limit}，改为横盘"
+    if trend == "flat":
+        return f"四周涨幅达到 {limit}，改为上涨；跌幅达到 {limit}，改为下跌"
+    return "四周数据补齐后再判断"
+
+
+def trend_history(trend: str | None, previous: dict[str, Any], target: str) -> str:
+    if target not in previous:
+        return "首次记录"
+    return "与上期相同" if previous[target] == trend else f"上期为{TRENDS[previous[target]]}"
+
+
 def ratio_lines(summary: dict[str, Any]) -> list[tuple[str, str]]:
     r = summary["ratios"]
     lines = []
@@ -210,7 +269,7 @@ def ratio_lines(summary: dict[str, Any]) -> list[tuple[str, str]]:
 def rule_lines() -> list[str]:
     return [
         "单位是美元 / GPU·小时；主指数是新云（非大云厂商）口径。",
-        f"四周涨跌在 ±{gr.TREND_FLAT:g}% 以内算横盘，一周涨跌在 ±{gr.WEEK_FLAT:g}% 以内算持平。",
+        f"四周涨跌在 ±{gr.TREND_FLAT:g}% 以内算横盘，一周涨跌在 ±{gr.WEEK_FLAT:g}% 以内算持平；溢价按百分点算。",
         "Ornn 单日常跳动数个百分点，所以用 7 日均值比较涨跌；价格列仍是当日结算价。",
         "两家指数的样本和算法不同，只比较方向，不拼接、不平均。",
         f"至少 {gr.MAJORITY} 张卡同向才给市场方向；有 {gr.SPLIT_MIN} 张卡两家方向相反，就判为「信号打架」。",
@@ -220,8 +279,8 @@ def rule_lines() -> list[str]:
 
 # ------------------------------------------------------------------ markdown
 
-def render_markdown(summary: dict[str, Any], notes: dict[str, Any], stale: str | None,
-                    html_name: str) -> str:
+def render_markdown(summary: dict[str, Any], notes: dict[str, Any], readings: list[dict[str, Any]],
+                    stale: str | None, html_name: str) -> str:
     label, meaning, _ = state_text(summary)
     main, check = gr.SOURCES[summary["primary"]], gr.SOURCES[summary["check"]]
     out = [
@@ -246,11 +305,15 @@ def render_markdown(summary: dict[str, Any], notes: dict[str, Any], stale: str |
                    f"{usd(g['check_price'])} | {signed(g['check_month'])} | {AGREE[g['agreement']]} |")
     if ratios := ratio_lines(summary):
         out += ["", "| 比价 | 当前 |", "|---|---:|", *[f"| {k} | {v} |" for k, v in ratios]]
-    out += ["", "## 三、方向判断", "", "| 标的 | 判断 | 较上期 | 区间 | 理由 | 上调条件 | 下调条件 |",
-            "|---|---|---|---|---|---|---|"]
-    for v in notes["verdicts"]:
-        out.append("| " + " | ".join(cell(v[k]) for k in (
-            "target", "view", "change", "range", "reason", "up_if", "down_if")) + " |")
+    out += ["", "## 三、当前读数与改判条件", "", READING_NOTE, "",
+            "| 标的 | 当前读数 | 近四周变化 | 走势 | 较上期 | 说明 | 改判条件 |", "|---|---|---|---|---|---|---|"]
+    for r in readings:
+        out.append("| " + " | ".join(cell(r[k]) for k in (
+            "target", "value", "month", "label", "change", "fact", "rule")) + " |")
+    if notes.get("forecasts"):
+        out += ["", "第三方预测（只转述，不代表本报告的判断）：", "", "| 内容 | 出处 | 日期 | 会让这条不再成立的情况 |", "|---|---|---|---|"]
+        out += [f"| {cell(f['fact'])} | [{cell(f['source'])}]({f['url']}) | {f['date']} | {cell(f['change_if'])} |"
+                for f in notes["forecasts"]]
     out += ["", "## 四、领先指标", "", "| 指标 | 最新 | 怎么读 | 信号 | 日期 | 来源 |", "|---|---|---|---|---|---|"]
     for s in notes["signals"]:
         out.append(f"| {cell(s['name'])} | {cell(s['reading'])} | {cell(s['meaning'])} | {s['light']} | "
@@ -297,7 +360,8 @@ def icon(name: str, size: int) -> str:
             f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths[name]}</svg>')
 
 
-def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | None, md_name: str) -> str:
+def render_html(summary: dict[str, Any], notes: dict[str, Any], readings: list[dict[str, Any]],
+                stale: str | None, md_name: str) -> str:
     label, meaning, tone = state_text(summary)
     main, check = gr.SOURCES[summary["primary"]], gr.SOURCES[summary["check"]]
 
@@ -314,13 +378,16 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | Non
 
     points = numbered([(p["text"], p.get("detail")) for p in notes["points"]])
 
-    view_tone = {"看涨": "up", "看平": "flat", "看跌": "down"}
-    verdicts = "".join(
-        f'<div class="card"><div class="card-head"><span>{esc(v["target"])}</span>'
-        f'<span class="pill {view_tone[v["view"]]}">{ARROWS[view_tone[v["view"]]]} {v["view"]}</span></div>'
-        f'<div class="range">{bold(v["range"])}<small>{CHANGE_TEXT[v["change"]]}</small></div><p>{bold(v["reason"])}</p>'
-        f'<details><summary>什么情况会改判</summary><p><b>上调：</b>{bold(v["up_if"])}<br>'
-        f'<b>下调：</b>{bold(v["down_if"])}</p></details></div>' for v in notes["verdicts"])
+    cards = "".join(
+        f'<div class="card"><div class="card-head"><span>{esc(r["target"])}</span>'
+        f'<span class="pill {r["trend"] or "flat"}">{ARROWS[r["trend"]]} {r["label"]}</span></div>'
+        f'<div class="range">{esc(r["value"])}<small>近四周 {esc(r["month"])} · {esc(r["change"])}</small></div>'
+        f'<p>{bold(r["fact"])}</p><p class="hint">改判条件：{esc(r["rule"])}</p></div>' for r in readings)
+    cards += "".join(
+        f'<div class="card"><div class="card-head"><span>第三方预测</span><span class="pill">只转述</span></div>'
+        f'<p>{bold(f["fact"])}</p><p class="hint">出处：<a href="{esc(f["url"])}" target="_blank" rel="noopener">'
+        f'{esc(f["source"])}</a>，{f["date"]}<br>会让这条不再成立的情况：{bold(f["change_if"])}</p></div>'
+        for f in notes.get("forecasts", []))
 
     signals = "".join(
         f'<li><span class="pill {LIGHTS[s["light"]]}">{ARROWS[LIGHTS[s["light"]]]} {s["light"]}</span>'
@@ -367,7 +434,7 @@ def render_html(summary: dict[str, Any], notes: dict[str, Any], stale: str | Non
 <h3>四周走势，两家指数对着看</h3>
 <p class="hint">四周前都当作 100。线往上是变贵，往下是变便宜。</p>
 <div class="charts" id="charts"></div>
-<h3>接下来怎么看</h3><div class="cards">{verdicts}</div>
+<h3>当前读数与改判条件</h3><p class="hint">{READING_NOTE}</p><div class="cards">{cards}</div>
 <h3>提前预警的信号</h3><ul class="signals">{signals}</ul>
 <h3>下周盯三件事</h3><ol class="takeaways three">{numbered([(w, None) for w in notes["watch"]])}</ol>
 <details class="more"><summary>数据明细、口径与来源</summary>
@@ -516,20 +583,40 @@ def main(argv: list[str] | None = None) -> int:
 
     age = (analysis_date - date.fromisoformat(summary["oldest"])).days
     stale = f"部分读数停在 {summary['oldest']}，距今 {age} 天，结论可能已过时。" if age > STALE_DAYS else None
-    before, views = previous_views(args.out_dir, notes["analysis_date"])
-    for v in notes["verdicts"]:
-        v["change"] = view_change(v["view"], views.get(v["target"]))
+    before, trends = previous_views(
+        args.out_dir, notes["analysis_date"],
+        extract=lambda snap: {target: row["trend"] for target, row in reading_rows(snap["summary"]).items()})
+    computed = reading_rows(summary)
+    if absent := [row["target"] for row in notes["readings"] if row["target"] not in computed]:
+        print(f"缓存里没有这些标的的读数，请从 readings 删掉：{'、'.join(absent)}", file=sys.stderr)
+        return 1
+    readings = []
+    for row in notes["readings"]:
+        target, values = row["target"], computed[row["target"]]
+        readings.append({"target": target, **values, "label": TRENDS[values["trend"]], "fact": row["fact"],
+                         "change": trend_history(values["trend"], trends, target),
+                         "rule": change_rule(target, values["trend"])})
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     stem = unique_stem(args.out_dir, f"{PREFIX}-{notes['analysis_date']}")
     paths = {ext: args.out_dir / f"{stem}.{ext}" for ext in ("md", "html", "json")}
-    paths["md"].write_text(render_markdown(summary, notes, stale, paths["html"].name), encoding="utf-8")
-    paths["html"].write_text(render_html(summary, notes, stale, paths["md"].name), encoding="utf-8")
-    paths["json"].write_text(json.dumps(
-        {"schema_version": 1, "analysis_date": notes["analysis_date"], "data_date": summary["as_of"],
-         "state": summary["state"]["code"], "state_label": state_text(summary)[0],
-         "compared_with": before, "summary": summary, "notes": notes},
-        ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    texts = {
+        "md": render_markdown(summary, notes, readings, stale, paths["html"].name),
+        "html": render_html(summary, notes, readings, stale, paths["md"].name),
+        "json": json.dumps(
+            {"schema_version": 1, "analysis_date": notes["analysis_date"], "data_date": summary["as_of"],
+             "state": summary["state"]["code"], "state_label": state_text(summary)[0],
+             "compared_with": before, "summary": summary, "readings": readings, "notes": notes},
+            ensure_ascii=False, indent=2) + "\n",
+    }
+    try:
+        for ext, content in texts.items():
+            require_clean(content, paths[ext].name)
+    except WordingError as exc:
+        print(f"{exc}\n请改 notes 后重跑", file=sys.stderr)
+        return 1
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    for ext, content in texts.items():
+        paths[ext].write_text(content, encoding="utf-8")
     for path in paths.values():
         print(path)
     return 0

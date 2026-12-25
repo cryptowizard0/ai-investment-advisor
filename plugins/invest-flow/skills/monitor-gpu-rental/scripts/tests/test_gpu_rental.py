@@ -15,6 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import gpu_rental as gr  # noqa: E402
 import render_gpu_rental as rr  # noqa: E402
+from report_wording import find_banned  # noqa: E402
 
 END = date(2026, 12, 22)
 TEMPLATE = SCRIPTS.parent / "assets" / "notes-template.json"
@@ -35,15 +36,13 @@ def market(sd: float, ornn: float, gpus=gr.GPUS) -> list[gr.Reading]:
     return [r for g in gpus for r in line("silicondata", g, 100, sd) + line("ornn", g, 100, ornn)]
 
 
-def valid_notes(day: str = "2026-12-23", view: str = "看平") -> dict:
+def valid_notes(day: str = "2026-12-23") -> dict:
     notes = json.loads(TEMPLATE.read_text(encoding="utf-8"))
     notes["analysis_date"] = day
-    for row in notes["signals"] + notes["quotes"]:
+    for row in notes["signals"] + notes["quotes"] + notes["forecasts"]:
         row.update(date=day, url="https://example.com/a")
     for row in notes["sources"]:
         row["url"] = "https://example.com/b"
-    for row in notes["verdicts"]:
-        row["view"] = view
     return copy.deepcopy(notes)
 
 
@@ -158,11 +157,12 @@ class NotesTests(unittest.TestCase):
     def test_all_problems_are_listed_together(self) -> None:
         notes = valid_notes()
         notes["headline"] = "长" * 41
-        notes["verdicts"][0]["view"] = "震荡"
+        notes["readings"][0]["target"] = "内存链相对 GPU 链"
         notes["signals"][0]["url"] = "javascript:alert(1)"
         notes["signals"][1]["date"] = "上周"
         notes["watch"].pop()
-        self.assertEqual(len(rr.validate_notes(notes)), 5)
+        notes["forecasts"][0]["source"] = ""
+        self.assertEqual(len(rr.validate_notes(notes)), 6)
 
     def test_only_plain_dates_are_accepted(self) -> None:
         for bad in ("20261223", "2026-W52-3", 20261223, None, "2026-02-30", "2026-12-23 "):
@@ -173,7 +173,7 @@ class NotesTests(unittest.TestCase):
 
     def test_malformed_rows_do_not_crash(self) -> None:
         notes = valid_notes()
-        notes.update(points="x", signals=["y", "z"], quotes=[{}], missing="none")
+        notes.update(points="x", signals=["y", "z"], quotes=[{}], missing="none", readings=[{}], forecasts=[{}])
         self.assertTrue(rr.validate_notes(notes))
 
 
@@ -216,13 +216,39 @@ class RenderTests(unittest.TestCase):
         data = re.search(r'id="data">(.*?)</script>', page)[1]
         self.assertEqual([c["title"] for c in json.loads(data)], ["Silicon Data", "Ornn"])
 
-    def test_verdict_change_uses_latest_earlier_snapshot(self) -> None:
-        self.run_render(valid_notes("2026-12-22", "看跌"))
-        self.run_render(valid_notes("2026-12-22", "看涨"))
-        self.run_render(valid_notes("2026-12-23", "看平"))
+    def test_readings_are_computed_and_compared_with_the_latest_earlier_snapshot(self) -> None:
+        gr.save_cache(self.cache, market(100, 100))
+        self.run_render(valid_notes("2026-12-22"))
+        # Snapshots written before the readings block existed still hold the summary it needs.
+        old = self.root / "out" / "monitor-gpu-rental-2026-12-22.json"
+        data = json.loads(old.read_text(encoding="utf-8"))
+        del data["readings"], data["notes"]["readings"]
+        old.write_text(json.dumps(data), encoding="utf-8")
+        h200_only = line("silicondata", "H200", 100, 121)
+        gr.save_cache(self.cache, market(110, 85, ("H100", "B200", "B300")) + h200_only)
+        self.assertEqual(self.run_render(valid_notes("2026-12-23"))[0], 0)
         snapshot = json.loads(self.read("monitor-gpu-rental-2026-12-23.json"))
         self.assertEqual(snapshot["compared_with"], "2026-12-22")
-        self.assertEqual({v["change"] for v in snapshot["notes"]["verdicts"]}, {"下调"})
+        h100, _, premium = snapshot["readings"]
+        self.assertEqual((h100["value"], h100["month"], h100["label"], h100["change"], h100["rule"]),
+                         ("$110.00", "+10.0%", "四周上涨", "上期为四周横盘", "四周涨幅低于 3%，改为横盘"))
+        self.assertEqual((premium["value"], premium["month"], premium["trend"]), ("比 H100 贵 10%", "+10.0 个百分点", "up"))
+
+    def test_forecasts_show_their_source_and_date(self) -> None:
+        self.run_render(valid_notes())
+        for name in ("monitor-gpu-rental-2026-12-23.md", "monitor-gpu-rental-2026-12-23.html"):
+            text = self.read(name)
+            self.assertIn("第三方预测", text)
+            self.assertIn("发布预测的机构", text)
+            self.assertEqual(find_banned(text), [])
+
+    def test_market_views_are_refused(self) -> None:
+        notes = valid_notes()
+        notes["readings"][0]["fact"] = "继续看涨"
+        code, err = self.run_render(notes)
+        self.assertEqual(code, 1)
+        self.assertIn("看涨", err)
+        self.assertFalse((self.root / "out").exists())
 
     def test_stale_data_is_flagged(self) -> None:
         self.run_render(valid_notes("2026-12-30"))

@@ -26,6 +26,15 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+SHARED_DIR = SCRIPTS_DIR.parents[1] / "market-data-router" / "scripts"
+for _path in (SCRIPTS_DIR, SHARED_DIR):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+from calculate_cycles import STATE_LINE_NOTE  # noqa: E402
+from report_wording import require_clean  # noqa: E402
+
 TABLE_RE = re.compile(r"<!--\s*cycle-table:start\s*-->(.*?)<!--\s*cycle-table:end\s*-->", re.S)
 CONFIRM_RE = re.compile(r"(熊市|牛市)确认线[为是]?\s*\*\*([\d,]+(?:\.\d+)?)\*\*")
 REF_RE = re.compile(r"\s*\[[A-Z]+\d+\]")
@@ -543,7 +552,7 @@ def pending_position_block(pos: dict) -> str:
             f'<span class="pos-value">{esc(pos["close_text"])}</span>'
             f'<span class="pos-sub">{sub}</span></div>{svg}'
             f'<p class="pos-note">收盘跌破作废线：反弹结束，上一轮熊市延续；'
-            f'收盘超过转牛线，或转牛观察日后再创本轮新高：确认升级为新牛市。</p></div>')
+            f'收盘超过转牛线，或转牛观察日后再创本轮新高：确认升级为新牛市。{STATE_LINE_NOTE}</p></div>')
 
 
 def position_block(pos: dict | None, threshold: float = THRESHOLD) -> str:
@@ -595,7 +604,7 @@ def position_block(pos: dict | None, threshold: float = THRESHOLD) -> str:
     return (f'<div class="position"><div class="pos-head">{icon("flag")}<span class="pos-label">当前位置</span>'
             f'<span class="pos-value">{esc(pos["close_text"])}</span>'
             f'<span class="pos-sub">{esc(pos["date"])} 收盘 · 较本轮{pos["extreme_kind"]}收盘 <b>{offset}</b>{need}</span></div>'
-            f'{svg}</div>')
+            f'{svg}<p class="pos-note">{STATE_LINE_NOTE}</p></div>')
 
 
 def tile(label: str, value: str, sub: str = "", extra_cls: str = "") -> str:
@@ -1476,7 +1485,6 @@ def run(argv: list[str]) -> Path:
         bull, bear = apply_cycles_data(bull, bear, cycles_data)
     out = Path(args.output) if args.output else combined_path(report_path, kind)
 
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     prices = None
     if args.prices_file:
         from calculate_cycles import load_prices
@@ -1498,13 +1506,17 @@ def run(argv: list[str]) -> Path:
     if args.percentile_years < 0:
         raise ValueError("percentile-years must be zero or positive")
 
+    page = render_page(bull, bear,
+                       href(bull_md, out) if has_bull_md else None,
+                       href(bear_md, out) if has_bear_md else None,
+                       prices, pe, args.pe_source,
+                       threshold=threshold, guard_days=guard_days,
+                       percentile_years=args.percentile_years)
+    for path in (report_path, *([sibling_md] if has_sibling else [])):
+        require_clean(path.read_text(encoding="utf-8"), path.name)
+    require_clean(page, out.name)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_page(bull, bear,
-                               href(bull_md, out) if has_bull_md else None,
-                               href(bear_md, out) if has_bear_md else None,
-                               prices, pe, args.pe_source,
-                               threshold=threshold, guard_days=guard_days,
-                               percentile_years=args.percentile_years), encoding="utf-8")
+    out.write_text(page, encoding="utf-8")
     return out
 
 

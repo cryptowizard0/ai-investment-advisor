@@ -115,9 +115,9 @@ def _write_cycle_bull_report(path: Path, *, code: str, data_date: str, leg_start
 | (本轮至今) | {leg_start} | {data_date} | 28 | +25.0% | AI 反弹 |
 <!-- cycle-table:end -->
 
-## 当前反弹能否升级为牛市
+## 当前反弹：状态分界与历史同类情形
 
-按历史同口径统计，本轮反弹落入「中低估值格」，历史坐实率约 60%（宽度不修正）。
+历史同类情形：样本不足。
 """,
         encoding="utf-8",
     )
@@ -326,7 +326,8 @@ class RenderRegimeHtmlTests(unittest.TestCase):
             # All 8 required sections present
             self.assertIn("反弹（牛市待确认）", page)
             self.assertIn("未获宽度支持", page)
-            self.assertIn("不追涨", page)
+            self.assertIn("当前状态：反弹，牛市待确认；未获宽度支持", page)
+            self.assertIn("不是买卖点", page)
             self.assertIn("cycle 定牛熊", page)
             self.assertIn("一分钟白话速读", page)
             self.assertIn("价格主图（牛熊着色 + 价位线）", page)
@@ -341,7 +342,7 @@ class RenderRegimeHtmlTests(unittest.TestCase):
             self.assertIn("cell-current", page)
             self.assertIn("cell-script", page)
             self.assertIn("脚本 P6 / 复核 P0", page)
-            self.assertIn("待确认反弹结局概率", page)
+            self.assertIn("历史同类情形：样本不足。", page)
 
             # Non-overwriting (1) suffix on repeat run
             again = rrh.run([
@@ -469,7 +470,7 @@ class RenderRegimeHtmlTests(unittest.TestCase):
             ])
             page = out.read_text(encoding="utf-8")
             self.assertIn("内部转弱", page)
-            self.assertIn("暂停加仓", page)
+            self.assertIn("当前状态：牛市；内部转弱", page)
             self.assertIn("熊市确认线", page)
             self.assertIn("冲突解读", page)
             self.assertIn("cell-current", page)
@@ -657,9 +658,32 @@ class RenderRegimeHtmlTests(unittest.TestCase):
             ])
             page = out.read_text(encoding="utf-8")
             self.assertIn("底部观察区", page)
-            self.assertIn("停止追空", page)
-            self.assertNotIn("不抄底", page)
+            self.assertIn("当前状态：熊市；底部观察区", page)
             self.assertIn("val-line", page)
+
+    def test_advice_in_the_authored_conclusion_blocks_the_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _make_full_sox_fixture(Path(tmp))
+            md = fx["regime_md"]
+            md.write_text(md.read_text(encoding="utf-8").replace("## 核心结论\n", "## 核心结论\n\n动作是不追涨。\n", 1), encoding="utf-8")
+            args = ["--report", str(md), "--cache-root", str(fx["cache_root"]), "--as-of", "2026-12-18"]
+            with self.assertRaisesRegex(ValueError, "追涨"):
+                rrh.run(args)
+            self.assertFalse(md.with_suffix(".html").exists() or md.with_suffix(".json").exists())
+
+    def test_rally_history_shows_counts_and_every_case(self) -> None:
+        case = {"start_date": "2020-01-01", "trigger_date": "2020-02-01", "peak_date": "2020-03-01",
+                "return_pct": 25.0, "outcome": "voided", "void_date": "2020-04-01"}
+        cases = [case] * 6 + [{**case, "outcome": "upgraded", "void_date": None}] * 4
+        history = {"sufficient": True, "min_cases": 10, "sample_start": "2000-01-01", "sample_end": "2026-12-18",
+                   "total": 10, "upgraded": 4, "voided": 6, "reversed": 0, "cases": cases}
+        box = rrh._render_rally_history(history)
+        self.assertIn("历史同类情形共 10 次，其中 4 次后来升级为牛市，6 次作废。", box)
+        self.assertEqual((box.count("<td>升级为牛市</td>"), box.count("<td>作废</td>")), (4, 6))
+        self.assertIn("局限", box)
+        short = rrh._render_rally_history({**history, "sufficient": False})
+        self.assertIn("样本不足", short)
+        self.assertNotRegex(short, r"共 \d+ 次|<table")
 
     def test_scope_error_exits_nonzero(self) -> None:
         self.assertEqual(rrh.main(["--code", "SOXX"]), 1)
@@ -925,8 +949,8 @@ class ReviewRegressionTests(unittest.TestCase):
             ])
             weak_page = out_weak.read_text(encoding="utf-8")
 
-            # Primary cycle action separated from auxiliary breadth strip + valuation percentile strip;
-            # AI conclusion callout sits at the top of .verdict, pending odds are shown directly
+            # Primary cycle state separated from auxiliary breadth strip + valuation percentile strip;
+            # AI conclusion callout sits at the top of .verdict, rally history is shown directly
             # in a div (not collapsed), and neither exposes raw .md filenames.
             verdict_start = weak_page.index('<div class="verdict ')
             verdict_end = weak_page.index("<h3>一分钟白话速读</h3>", verdict_start)
@@ -934,15 +958,14 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertIn('<div class="ai-conclusion">', verdict_html)
             self.assertIn('<span class="conclusion-badge">核心结论</span>', verdict_html)
             self.assertNotIn("一句话核心结论", verdict_html)
-            self.assertLess(verdict_html.index('class="ai-conclusion"'), verdict_html.index('class="verdict-action"'))
-            self.assertIn("按周期：按反弹观察，控制仓位，不提前称牛市", verdict_html)
+            self.assertLess(verdict_html.index('class="ai-conclusion"'), verdict_html.index('class="verdict-state"'))
+            self.assertLess(verdict_html.index("不是买卖点"), verdict_html.index('class="ai-conclusion"'))
             self.assertIn('class="aux-strip subtle"', verdict_html)
             self.assertIn('class="aux-strip val-strip"', verdict_html)
             self.assertIn("估值分位：", verdict_html)
             self.assertNotIn("宽度强提示", verdict_html)
             self.assertIn("宽度辅助：", verdict_html)
-            self.assertIn('<div class="odds-box">', verdict_html)
-            self.assertNotIn('<details class="odds-box"', verdict_html)
+            self.assertIn('<div class="history-box">', verdict_html)
             self.assertNotIn(".md", verdict_html)
 
             # Custom AI-authored ## 核心结论 in Markdown flows straight into .ai-conclusion
@@ -951,7 +974,7 @@ class ReviewRegressionTests(unittest.TestCase):
             md_body = fx["regime_md"].read_text(encoding="utf-8")
             md_body = md_body.replace(
                 "## 核心结论",
-                "## 核心结论\n\n**一句话总结：** 自定义 AI 核心判断（疑似见底反弹检验期，概率约 60%，不要引用 foo.md）。\n\n- **核心锚点**：守住作废线。\n\n## 占位旧段",
+                "## 核心结论\n\n**一句话总结：** 自定义 AI 核心判断（反弹，牛市待确认，不要引用 foo.md）。\n\n- **核心锚点**：收盘未跌破作废线。\n\n## 占位旧段",
                 1,
             )
             custom_md.write_text(md_body, encoding="utf-8")
@@ -965,7 +988,7 @@ class ReviewRegressionTests(unittest.TestCase):
             cv_start = custom_page.index('<div class="verdict ')
             cv_end = custom_page.index("<h3>一分钟白话速读</h3>", cv_start)
             cv_html = custom_page[cv_start:cv_end]
-            self.assertIn("自定义 AI 核心判断（疑似见底反弹检验期，概率约 60%", cv_html)
+            self.assertIn("自定义 AI 核心判断（反弹，牛市待确认", cv_html)
             self.assertIn("核心锚点", cv_html)
             self.assertNotIn("foo.md", cv_html)
 
@@ -1016,7 +1039,7 @@ class ReviewRegressionTests(unittest.TestCase):
                 "--as-of", "2026-12-18",
             ])
             strong_page = strong_out.read_text(encoding="utf-8")
-            self.assertIn("按周期：按原计划", strong_page)
+            self.assertIn("当前状态：牛市；内部转弱", strong_page)
             self.assertIn('class="aux-strip warn"', strong_page)
             self.assertIn("宽度强提示：", strong_page)
 
@@ -1052,7 +1075,7 @@ class ReviewRegressionTests(unittest.TestCase):
                 "--as-of", "2026-12-18",
             ])
             bear_page = bear_out.read_text(encoding="utf-8")
-            self.assertIn("按周期：以防守为主", bear_page)
+            self.assertIn("当前状态：熊市；底部观察区", bear_page)
             self.assertIn('class="aux-strip warn"', bear_page)
             self.assertIn("宽度强提示：", bear_page)
 

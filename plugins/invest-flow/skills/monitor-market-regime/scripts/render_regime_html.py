@@ -8,7 +8,7 @@ snapshot JSON with the same stem holding the exact readings behind that page:
     and links back to the regime Markdown report + existing sub-reports
   - Top 3-dimension reading cards (cycle primary / NH-NL breadth / 10y valuation
     percentile) placed first right under the header
-  - Status banner below the cards separating cycle-owned primary action from
+  - Status banner below the cards separating the cycle-owned state from
     auxiliary breadth guidance (only strong breadth signals are highlighted;
     weak/status-note prompts stay low-contrast)
   - One-minute plain-language takeaways
@@ -52,6 +52,7 @@ import build_regime as br  # noqa: E402
 import calculate_cycles as cc  # noqa: E402
 import index_valuation as iv  # noqa: E402
 import render_nhnl_html as rnh  # noqa: E402
+from report_wording import require_clean  # noqa: E402
 
 PRICE_WINDOW_DAYS = 365 * 5
 BREADTH_CHART_WEEKS = 52
@@ -1042,7 +1043,7 @@ def render_valuation_chart(
         return (
             _empty_chart_card(
                 "估值副图（TTM P/E · 仅展示）",
-                "缺少共用估值缓存，不影响结论或动作",
+                "缺少共用估值缓存，不影响牛熊状态",
             ),
             [],
         )
@@ -1216,32 +1217,26 @@ def _percentile_band_label(pct: float) -> str:
     return "偏低"
 
 
-def _render_odds_blocks(raw_text: str) -> str:
-    """Keep odds-box concise: show headline/key-tracker lines directly, tuck lengthy backstory into a small toggle."""
-    lead_lines: list[str] = []
-    extra_bullets: list[str] = []
-
-    for line in raw_text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("- "):
-            item = stripped[2:].strip()
-            if item.startswith("**跟踪项") or item.startswith("跟踪项"):
-                lead_lines.append(item)
-            else:
-                extra_bullets.append(item)
-        else:
-            lead_lines.append(re.sub(r"[。；]?\s*依据如下[：:]\s*$", "。", stripped))
-
-    parts = [f'<p class="odds-p">{inline_md(p)}</p>' for p in lead_lines]
-    if extra_bullets:
-        items = "".join(f"<li>{inline_md(b)}</li>" for b in extra_bullets)
-        parts.append(
-            f'<details class="odds-more"><summary>查看历史对照与统计依据（{len(extra_bullets)} 条）</summary>'
-            f'<ul class="odds-list">{items}</ul></details>'
+def _render_rally_history(history: dict[str, Any] | None) -> str:
+    """Counts of earlier 20% rallies; the case list behind them sits in a small toggle."""
+    notes = "".join(f"<li>{esc(note)}</li>" for note in cc.rally_history_notes(history))
+    table = ""
+    if history and history["sufficient"]:
+        rows = "".join(
+            f"<tr><td>{esc(c['start_date'])}</td><td>{esc(c['trigger_date'] or '—')}</td><td>{esc(c['peak_date'])}</td>"
+            f"<td>{fmt_pct(c['return_pct'])}</td><td>{esc(cc.RALLY_OUTCOMES[c['outcome']])}</td>"
+            f"<td>{esc(c['void_date'] or '—')}</td></tr>"
+            for c in reversed(history["cases"])
         )
-    return "".join(parts)
+        table = (
+            f'<details class="history-more"><summary>查看全部 {history["total"]} 次样本</summary>'
+            '<div class="table-wrap"><table><thead><tr><th>起涨日</th><th>涨满 20% 日</th><th>最高收盘日</th>'
+            f"<th>最大涨幅</th><th>结局</th><th>作废日</th></tr></thead><tbody>{rows}</tbody></table></div></details>"
+        )
+    return (
+        f'<div class="history-box"><div class="history-title">{esc(cc.rally_history_text(history))}</div>'
+        f'<ul class="history-list">{notes}</ul>{table}</div>'
+    )
 
 
 def _render_valuation_strip(val: dict[str, Any]) -> str:
@@ -1261,7 +1256,7 @@ def _render_valuation_strip(val: dict[str, Any]) -> str:
     else:
         pos_text = f'{val["window_label"]}样本不足'
     stale_seg = " · 数据已过期" if val.get("freshness") == "过期" else ""
-    cyc_seg = "（周期股需防盈利拐头）" if val.get("cyclical_earnings") else ""
+    cyc_seg = "（周期股盈利拐头会让分位失真）" if val.get("cyclical_earnings") else ""
     return (
         f'<div class="aux-strip val-strip">{icon("chart", 14)}'
         f'<span><strong>估值分位：</strong>{esc(pe_str)} · {pos_text} · 仅展示，不改结论'
@@ -1312,13 +1307,12 @@ def _render_status_banner(snap: dict[str, Any], conclusion_lines: list[str] | No
     else:
         banner_cls, ic = "bear", "trend-down"
 
-    primary_action = br.DEFAULT_ACTIONS[state]
     decision_line = reg["decision_line"]
     conclusion_html = _render_conclusion_callout(
         conclusion_lines if conclusion_lines else br.default_conclusion_lines(snap)
     )
 
-    # Auxiliary breadth guidance strip (tiered by signal strength; never overwrites cycle action)
+    # Auxiliary breadth guidance strip (tiered by signal strength; never overwrites the cycle state)
     if not reg["conflict_evaluated"]:
         reason_tag = "无数据" if not nhnl["available"] else "跨周过期"
         aux_strip = (
@@ -1343,16 +1337,10 @@ def _render_status_banner(snap: dict[str, Any], conclusion_lines: list[str] | No
             strip_cls, strip_ic, tier_label = base_cls, base_ic, "宽度辅助"
         unv = " · 未验证" if reg.get("unverified") else ""
         state_lbl = _human_nhnl_state(nhnl.get("reviewed_state"))
-        aux_action = reg["action"]
-        action_seg = (
-            f' · 参考建议：<strong>{esc(aux_action)}</strong>'
-            if aux_action and aux_action != primary_action
-            else ""
-        )
         aux_strip = (
             f'<div class="aux-strip {strip_cls}">{icon(strip_ic, 14)}'
             f'<span><strong>{tier_label}：</strong>{esc(reg["prompt"])}{unv}'
-            f'（{esc(state_lbl)}）{action_seg}</span></div>'
+            f'（{esc(state_lbl)}）</span></div>'
         )
     elif reg["relation"] == "一致":
         state_lbl = _human_nhnl_state(nhnl.get("reviewed_state"))
@@ -1379,19 +1367,7 @@ def _render_status_banner(snap: dict[str, Any], conclusion_lines: list[str] | No
     if reg.get("unverified_note"):
         notes.append(f'<p class="banner-note warn-text">{esc(reg["unverified_note"])}</p>')
 
-    pending_odds_html = ""
-    if state == "pending":
-        if cyc.get("pending_odds"):
-            date_tag = f'数据截至 {esc(cyc["pending_odds_date"])}，' if cyc.get("pending_odds_date") else ""
-            pending_odds_html = (
-                f'<div class="odds-box">'
-                f'<div class="odds-title">待确认反弹结局概率（{date_tag}按周期历史统计，宽度不修正）</div>'
-                f'<div class="odds-body">{_render_odds_blocks(cyc["pending_odds"])}</div>'
-                f'</div>'
-            )
-        elif cyc.get("pending_odds_note"):
-            clean_note = re.sub(r"\S+\.md\b", "历史周期记录", str(cyc["pending_odds_note"]))
-            pending_odds_html = f'<p class="banner-note">{esc(clean_note)}</p>'
+    history_html = _render_rally_history(cyc.get("rally_history")) if state == "pending" else ""
 
     return f"""
 <div class="verdict {banner_cls}">
@@ -1400,14 +1376,15 @@ def _render_status_banner(snap: dict[str, Any], conclusion_lines: list[str] | No
     <div class="verdict-top">
       <div class="verdict-title">{esc(reg["cycle_label"])}<span class="owner-tag">cycle 定牛熊</span></div>
     </div>
+    <p class="banner-note">{esc(cc.STATE_LINE_NOTE)}</p>
     {conclusion_html}
-    <div class="verdict-action">按周期：{esc(primary_action)}<span class="action-sep"> · </span><span class="action-line">裁决线：<strong>{esc(decision_line)}</strong></span></div>
+    <div class="verdict-state">当前状态：{esc(br.state_line(reg))}<span class="state-sep"> · </span><span class="state-lines">裁决线：<strong>{esc(decision_line)}</strong></span></div>
     <div class="verdict-strips">
       {aux_strip}
       {val_strip}
     </div>
     {"".join(notes)}
-    {pending_odds_html}
+    {history_html}
   </div>
 </div>"""
 
@@ -1504,7 +1481,7 @@ def _render_reading_cards(snap: dict[str, Any], links: dict[str, Path | None], o
         val_fresh = _fresh_pill(val["freshness"], " · 仍展示" if val["freshness"] == "过期" else "")
         val_body = (
             f'<div class="card-val card-val-val">{val["latest_pe"]:.1f}x <span class="val-pct">{esc(val["window_label"])} {esc(pct_text)}</span></div>'
-            f'<div class="card-sub">估值仅展示，不调整结论或动作</div>'
+            f'<div class="card-sub">估值仅展示，不改变牛熊状态</div>'
             f'<div class="card-meta">观测日：{esc(val["data_date"] or "—")}</div>'
             + (f'<div class="card-warn">{esc(val["cyclical_note"])}</div>' if val.get("cyclical_note") else "")
             + (f'<div class="card-warn">{esc(val["freshness_note"])}</div>' if val.get("freshness_note") else "")
@@ -1610,8 +1587,8 @@ def _render_rule_matrix(snap: dict[str, Any]) -> str:
                 markers.append('<span class="m-badge script">脚本</span>')
             tag_html = "".join(f'<span class="m-tag">{esc(t)}</span>' for t in tags)
             tip_text = f"{row_label} × {n_key}：{rule.prompt or rule.relation}"
-            if rule.action:
-                tip_text += f" → {rule.action}（裁决线：{rule.decision_line}）"
+            if rule.decision_line:
+                tip_text += f"（裁决线：{rule.decision_line}）"
             cells.append(
                 f'<td class="{" ".join(cls_list)}" title="{esc(tip_text)}">'
                 f'{"".join(markers)}<div class="m-txt">{esc(text)}</div>'
@@ -1858,7 +1835,7 @@ def render_page(
     {_render_rule_matrix(snap)}
   </section>
   <footer>
-    口径：cycle 定牛熊（收盘价 ±20% 反转 + 180 天失败反弹作废）；NH-NL 仅辅助提示拐点（不独立宣称牛熊，不修改作废概率）；估值 10 年分位仅展示，不打分、不调整结论或动作。<br>
+    口径：cycle 定牛熊（收盘价 ±20% 反转 + 180 天失败反弹作废）；NH-NL 仅辅助提示拐点（不独立宣称牛熊）；估值 10 年分位仅展示，不打分、不改变牛熊状态。{cc.STATE_LINE_NOTE}<br>
     本报告为公开数据的客观汇总与规则提示，不构成投资建议。
   </footer>
 </main>
@@ -1911,9 +1888,9 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .conclusion-lead{margin:0;font-size:15.5px;line-height:1.65;color:var(--text)}
 .conclusion-list{margin:8px 0 0;padding-left:18px;display:grid;gap:4px;font-size:13.5px;line-height:1.55;color:var(--muted)}
 .conclusion-list strong{color:var(--text)}
-.verdict-action{margin-top:6px;font-size:14.5px;font-weight:650;line-height:1.5}
-.action-sep{color:var(--muted);font-weight:400}
-.action-line{font-weight:500;color:var(--muted)}.action-line strong{color:var(--text)}
+.verdict-state{margin-top:6px;font-size:14.5px;font-weight:650;line-height:1.5}
+.state-sep{color:var(--muted);font-weight:400}
+.state-lines{font-weight:500;color:var(--muted)}.state-lines strong{color:var(--text)}
 .verdict-strips{display:grid;gap:6px;margin-top:8px}
 .aux-strip{padding:7px 11px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--muted);display:flex;align-items:flex-start;gap:6px;line-height:1.5}
 .aux-strip strong{color:var(--text)}
@@ -1929,13 +1906,12 @@ main{max-width:1120px;margin:0 auto;padding:24px 20px 48px}
 .aux-strip.muted{border-color:transparent;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--muted)}
 .banner-note{margin:6px 0 0;font-size:13px;color:var(--muted);display:flex;align-items:flex-start;gap:6px}
 .banner-note.warn-text{color:var(--warn-ink);font-weight:500}
-.odds-box{margin-top:8px;padding:9px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}
-.odds-title{font-weight:650;color:var(--text);margin-bottom:4px}
-.odds-body{display:grid;gap:3px}
-.odds-p{margin:1px 0;color:var(--text);line-height:1.5}
-.odds-more{margin-top:4px;font-size:12.5px;color:var(--muted)}
-.odds-more>summary{cursor:pointer;color:var(--bull);font-weight:500}
-.odds-list{margin:6px 0 2px;padding-left:18px;display:grid;gap:3px;line-height:1.5;color:var(--muted)}
+.history-box{margin-top:8px;padding:9px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;color:var(--muted)}
+.history-title{font-weight:650;color:var(--text);margin-bottom:4px}
+.history-more{margin-top:4px;font-size:12.5px;color:var(--muted)}
+.history-more>summary{cursor:pointer;color:var(--bull);font-weight:500}
+.history-list{margin:4px 0 2px;padding-left:18px;display:grid;gap:3px;line-height:1.5}
+.history-box table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}.history-box th,.history-box td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .cards{display:grid;grid-template-columns:1.25fr 1fr 1.15fr;gap:12px;margin:14px 0}
 .card{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface-alt)}
 .card-primary{background:var(--surface);border-left:4px solid var(--bull)}
@@ -2220,6 +2196,10 @@ def run(argv: list[str] | None = None) -> Path:
     )
     payload = br.snapshot_payload(snap, conclusion, authored=authored)
     snapshot_text = dump_snapshot(payload, history_payload(snap, chart_series))
+    if args.report is not None:
+        require_clean(args.report.read_text(encoding="utf-8"), args.report.name)
+    require_clean(html_text, out_path.name)
+    require_clean(snapshot_text, snapshot_path.name)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(html_text, encoding="utf-8")
     snapshot_path.write_text(snapshot_text, encoding="utf-8")

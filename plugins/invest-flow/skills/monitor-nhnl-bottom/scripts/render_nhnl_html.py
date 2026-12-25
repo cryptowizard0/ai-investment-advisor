@@ -20,11 +20,12 @@ from urllib.parse import quote
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_nhnl import (  # noqa: E402
+from build_nhnl import (  # noqa: E402  (also puts the shared scripts on sys.path)
     RATIO_BULL_CONFIRM,
     RATIO_CAPITULATION,
     impulse,
 )
+from report_wording import require_clean  # noqa: E402
 
 CHART_WEEKS = 52
 STATE_ORDER = ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "PX", "NEUTRAL"]
@@ -33,16 +34,17 @@ STATE_SHORT = {
     "P4": "宽度战术确认", "P5": "宽度牛市确认", "P6": "宽度回调", "PX": "宽度判定期",
     "NEUTRAL": "宽度中性",
 }
-STATE_ACTION = {
-    "P0": "持空/防守，不买",
-    "P1": "不接飞刀，列好购物清单",
-    "P2": "停止新空，等背离",
-    "P3": "战略转多，可小仓位试",
-    "P4": "买入窗口",
-    "P5": "以做多为主",
-    "P6": "回调到价值区再买",
-    "PX": "两侧挂触发器，等裁决",
-    "NEUTRAL": "无极端信号，不据此加减仓",
+# What each state says about the constituents; never what a reader should do about it.
+STATE_MEANING = {
+    "P0": "连续多周没有成分股创新高，新低开始出现",
+    "P1": "大批成分股跌破 52 周低点，周比率触及投降线",
+    "P2": "投降尖峰后新低减少、比率回正，还没有有效底背离",
+    "P3": "价格创新低，但新低家数明显减少",
+    "P4": "底背离之后，日线宽度第二次转强",
+    "P5": "近 4 周内有大批成分股创 52 周新高",
+    "P6": "26 周内有过宽度确认，当前从高位回落",
+    "PX": "新高和新低都没有，方向未定",
+    "NEUTRAL": "近期没有极端宽度读数",
 }
 # Status role (icon + color) per state; color never carries meaning alone.
 STATE_STATUS = {
@@ -53,9 +55,9 @@ STATE_ICON = {
     "critical": "trend-down", "warning": "alert", "good": "trend-up",
     "neutral": "dash",
 }
-IMPULSE_TEXT = {"red": "红灯 · 禁买", "green": "绿灯 · 禁空", "blue": "蓝灯 · 无限制"}
-IMPULSE_NOTE = {"red": "战略上不买入", "green": "下跌冲量消失，允许按计划买",
-                "blue": "禁买已解除，但还没给买入许可"}
+IMPULSE_TEXT = {"red": "红灯 · 动能向下", "green": "绿灯 · 动能向上", "blue": "蓝灯 · 方向不一"}
+IMPULSE_NOTE = {"red": "EMA13 与 MACD 柱同时下行", "green": "EMA13 与 MACD 柱同时上行",
+                "blue": "EMA13 与 MACD 柱没有同向"}
 CODE_RE = re.compile(r"(?<![A-Za-z0-9])(P[0-6]|PX|NEUTRAL)(?![A-Za-z0-9])")
 # Human override written as `{脚本CODE}（名义）— 实质为 {CODE} …`; state names such as
 # PX's "P6/P0 判定期" also contain codes, so only this marker may change the state.
@@ -398,7 +400,7 @@ def render_panel(panel: dict, md_href: str, slug: str) -> str:
         elif code == panel.get("nominal_state"):
             cls.append("nominal")
             tag = '<span class="chip-tag">脚本</span>'
-        chips.append(f'<li class="{" ".join(cls)}" title="{esc(STATE_ACTION[code])}">'
+        chips.append(f'<li class="{" ".join(cls)}" title="{esc(STATE_MEANING[code])}">'
                      f'<b>{code if code != "NEUTRAL" else "—"}</b>{STATE_SHORT[code]}{tag}</li>')
 
     tiles = []
@@ -465,7 +467,7 @@ def render_panel(panel: dict, md_href: str, slug: str) -> str:
     <div>
       <div class="verdict-title"><span class="code">{state}</span>{STATE_SHORT[state]}</div>
       <div class="verdict-sub">{inline_md(verdict)}</div>
-      <div class="verdict-action">按规矩：{STATE_ACTION[state]}</div>
+      <div class="verdict-meaning">状态含义：{STATE_MEANING[state]}</div>
       {nominal_note}
     </div>
   </div>
@@ -511,7 +513,7 @@ color:var(--text);text-decoration:none;font-size:14px;white-space:nowrap}.md-lin
 .verdict.good{border-color:var(--good);background:color-mix(in srgb,var(--good) 9%,transparent)}
 .verdict-icon{color:var(--muted)}.critical .verdict-icon{color:var(--crit-ink)}.warning .verdict-icon{color:var(--warn-ink)}.good .verdict-icon{color:var(--good-ink)}
 .verdict-title{font-size:20px;font-weight:650}.verdict-title .code{display:inline-block;margin-right:8px;padding:0 8px;border-radius:6px;background:var(--text);color:var(--surface);font-size:16px}
-.verdict-sub{color:var(--muted);font-size:14px}.verdict-action{margin-top:4px;font-weight:600}
+.verdict-sub{color:var(--muted);font-size:14px}.verdict-meaning{margin-top:4px;font-weight:600}
 .nominal-note{margin:4px 0 0;font-size:13px;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;padding:0;margin:0 0 16px;list-style:none}
 .chip{display:flex;gap:5px;align-items:center;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font-size:13px}
@@ -637,8 +639,11 @@ def run(argv: list[str]) -> Path:
     out = unique_path(Path(args.output) if args.output else report.with_suffix(".html"))
     panel = build_panel(report, Path(args.breadth))
     rel = os.path.relpath(report.resolve(), out.resolve().parent)
+    page = render_page(panel, quote(rel.replace(os.sep, "/")))
+    require_clean(report.read_text(encoding="utf-8"), report.name)
+    require_clean(page, out.name)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render_page(panel, quote(rel.replace(os.sep, "/"))), encoding="utf-8")
+    out.write_text(page, encoding="utf-8")
     return out
 
 

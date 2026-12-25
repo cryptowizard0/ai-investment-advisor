@@ -65,10 +65,10 @@ PRESETS, PRESET_ERRORS = load_presets()
 
 STATE_LABELS = {
     "P0": "宽度转熊预警（新高枯竭且新低潮已启动）",
-    "P1": "宽度投降（S1 触发，平空/列清单，不接飞刀）",
-    "P2": "宽度生还确认（尖峰后回正，等背离）",
-    "P3": "宽度底背离成立（战略转多，允许试仓）",
-    "P4": "宽度战术确认（日线双螺旋二次金叉，买入窗口）",
+    "P1": "宽度投降（周比率触及投降线，S1 触发）",
+    "P2": "宽度生还确认（投降尖峰后回正，尚无有效底背离）",
+    "P3": "宽度底背离成立（价格新低而新低家数明显减少）",
+    "P4": "宽度战术确认（底背离后日线双螺旋二次金叉）",
     "P5": "宽度牛市确认（宽度站上确认线）",
     "P6": "宽度回调休整（确认线回落但结构未坏）",
     "PX": "P6/P0 宽度判定期（新高枯竭但零新低，等两侧触发器裁决）",
@@ -95,7 +95,7 @@ def macd_hist(close: pd.Series) -> pd.Series:
 
 
 def impulse(close: pd.Series) -> pd.Series:
-    """Elder Impulse System per bar: green (buy ok) / red (buy ban) / blue (no ban)."""
+    """Elder Impulse System per bar: EMA13 and MACD histogram both rising (green), both falling (red), else blue."""
     e13, hist = ema(close, 13), macd_hist(close)
     up = (e13.diff() > 0) & (hist.diff() > 0)
     down = (e13.diff() < 0) & (hist.diff() < 0)
