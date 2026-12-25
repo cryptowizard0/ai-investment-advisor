@@ -27,8 +27,8 @@ REPORT = """# 测试指数（TEST）NH-NL 宽度状态监控（2026-12-21）
 
 ## 五、两侧触发器（挂预警）
 
-- **恶化路径**：前哨破位 → S1。届时不接飞刀。
-- **修复路径**：周比率 ≥ +0.357。随后买回。
+- **恶化路径**：前哨破位 → S1。状态转为 P1。
+- **修复路径**：周比率 ≥ +0.357。状态转为 P5。
 - **标签时钟**：2027-01-01 过期。
 """
 
@@ -137,6 +137,10 @@ class RenderTests(unittest.TestCase):
             self.assertNotIn("https://", page)
 
             again = rh.run(["--report", str(report), "--breadth", str(csv)])
+            report.write_text(REPORT.replace("状态转为 P1", "届时不接飞刀"), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "接飞刀"):
+                rh.run(["--report", str(report), "--breadth", str(csv), "--output", str(root / "bad.html")])
+            self.assertFalse((root / "bad.html").exists())
             self.assertEqual(again.name, "monitor-nhnl-bottom-TEST-2026-12-21(1).html")
 
     def test_breadth_csv_is_required(self) -> None:

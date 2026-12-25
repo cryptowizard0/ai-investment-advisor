@@ -187,12 +187,7 @@ def decompose_cycle(cycle: Cycle, pe: PeSeries, closes: Closes,
 
 def valuation_cell(result: CycleResult, pe: PeSeries, prices: Sequence[PricePoint],
                    max_gap_days: int, percentile_years: int) -> dict[str, object] | None:
-    """For a running bull: which cell its trough falls in.
-
-    Historical failure rates of the 20% bull confirmation (S&P 500 since 1928
-    plus SOX since 2012, see references/methodology.md section 6):
-    估值已重置 ~18% voided (3/17); the other cells ~50% (10/20).
-    """
+    """For a running bull: which valuation cell its trough falls in (description only)."""
     current = result.current
     if current is None or current.kind != "bull":
         return None
@@ -327,7 +322,7 @@ def render_markdown(rows: list[dict[str, object]], cell: dict[str, object] | Non
             f"- 最新 P/E {num(cell['latest_pe'], '.1f')}（{cell['latest_pe_date'] or '—'}）；"
             f"隐含 TTM 盈利近 13 周（3 周平滑）{num(cell['earnings_trend_13w_pct'], '+.1f')}%",
             f"- 所在格：**{cell['cell'] or '数据不足'}**"
-            "（历史作废率：估值已重置约 18%，其他格约 50%；只作概率修正，不参与判定）",
+            "（只描述低点估值和盈利的组合，不参与牛熊判定，也不用来估计结局）",
         ]
     return "\n".join(lines)
 

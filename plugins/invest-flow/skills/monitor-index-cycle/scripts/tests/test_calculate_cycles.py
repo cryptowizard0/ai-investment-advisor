@@ -15,6 +15,8 @@ from calculate_cycles import (  # noqa: E402
     detect,
     detect_cycles,
     load_prices,
+    rally_history,
+    rally_history_text,
     render_markdown,
 )
 
@@ -250,6 +252,24 @@ class SoxReferenceRegressionTests(unittest.TestCase):
         self.assertEqual(round(sum(c.duration_days for c in bears) / len(bears)), 268)
         self.assertEqual(round(sum(c.return_pct for c in bears) / len(bears)), -38)
 
+    def test_rally_history_agrees_with_a_day_by_day_replay(self):
+        points = load_prices(FIXTURES / "sox_close_2000_2025.csv")
+        # The file ends in a rally that had already become a bull, so every case has an outcome.
+        history = rally_history(detect(points).to_dict())
+        # Independent count: a rally upgraded if some day's own reading called it a confirmed bull.
+        pending, confirmed = set(), set()
+        for end in range(2, len(points) + 1, 5):
+            current = detect(points[:end]).current
+            if current and current.kind == "bull":
+                (pending if current.stage == "pending" else confirmed).add(current.start.date.isoformat())
+
+        outcome = {c["start_date"]: c["outcome"] for c in history["cases"]}
+        self.assertEqual(history["total"], len(outcome))
+        self.assertEqual(history["total"], history["upgraded"] + history["voided"] + history["reversed"])
+        self.assertEqual(history["voided"], 14)
+        self.assertEqual({d for d, o in outcome.items() if o == "upgraded"}, confirmed & set(outcome))
+        self.assertLessEqual(pending, set(outcome))
+
     def test_any_guard_between_169_and_361_days_gives_same_table(self):
         points = load_prices(FIXTURES / "sox_close_2000_2025.csv")
         baseline = detect(points, guard_days=180).cycles
@@ -258,6 +278,40 @@ class SoxReferenceRegressionTests(unittest.TestCase):
             self.assertEqual(detect(points, guard_days=guard).cycles, baseline, guard)
         self.assertNotEqual(detect(points, guard_days=120).cycles, baseline)
         self.assertNotEqual(detect(points, guard_days=362).cycles, baseline)
+
+
+class RallyHistoryTests(unittest.TestCase):
+    CYCLES = [
+        {"kind": "bear", "status": "completed", "start_date": "2000-01-01", "start_close": 100.0, "confirmed_date": "2000-08-01"},
+        {"kind": "bull", "status": "completed", "start_date": "2000-07-01", "end_date": "2000-09-01",
+         "end_close": 90.0, "duration_days": 62, "return_pct": 50.0},
+        {"kind": "bear", "status": "completed", "start_date": "2000-09-01", "start_close": 90.0, "confirmed_date": "2001-02-01"},
+    ]
+
+    def data(self, voided: int, stage: str = "pending") -> dict:
+        rally = {"start_date": "1999-01-01", "confirmed_date": "1999-02-01", "peak_date": "1999-03-01",
+                 "return_pct": 25.0, "void_date": "1999-04-01"}
+        running = {"kind": "bull", "status": "ongoing", "start_date": "2001-01-01", "end_date": "2001-03-01",
+                   "end_close": 80.0, "duration_days": 59, "return_pct": 30.0}
+        return {"params": {"threshold": 0.2, "guard_days": 180}, "voided_rallies": [rally] * voided,
+                "cycles": [*self.CYCLES, running], "current": {"kind": "bull", "stage": stage, "latest_date": "2001-03-05"}}
+
+    def test_running_rally_is_left_out_and_unconfirmed_reversal_is_not_an_upgrade(self):
+        history = rally_history(self.data(voided=9))
+        self.assertEqual((history["total"], history["upgraded"], history["voided"], history["reversed"]), (10, 0, 9, 1))
+        self.assertEqual(rally_history_text(history),
+                         "历史同类情形共 10 次，其中 0 次后来升级为牛市，9 次作废，1 次未确认升级就转入新熊市。")
+
+    def test_too_few_cases_show_no_numbers(self):
+        history = rally_history(self.data(voided=8))
+        self.assertFalse(history["sufficient"])
+        self.assertEqual(rally_history_text(history), "历史同类情形：样本不足。")
+        self.assertEqual(rally_history_text(None), "历史同类情形：样本不足。")
+
+    def test_no_history_without_the_voiding_rule_or_cycles(self):
+        data = self.data(voided=9)
+        self.assertIsNone(rally_history({**data, "params": {"guard_days": 0}}))
+        self.assertIsNone(rally_history({**data, "cycles": []}))
 
 
 class LoadPricesTests(unittest.TestCase):

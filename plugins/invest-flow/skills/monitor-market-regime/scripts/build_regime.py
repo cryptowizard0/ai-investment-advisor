@@ -39,6 +39,7 @@ import calculate_cycles as cc  # noqa: E402
 import cache_paths  # noqa: E402
 import index_valuation as iv  # noqa: E402
 import render_nhnl_html as rnh  # noqa: E402
+from report_wording import require_clean  # noqa: E402
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY_PATH = SKILL_ROOT / "assets" / "index-registry.json"
@@ -54,7 +55,7 @@ US_INDEX_CODES = frozenset({"SOX", "NDX", "SPX", "DJI"})
 NO_WARNING_NOT_SAFE = "没有预警不等于安全（历史上多数顶部没有宽度预警）"
 SMALL_SAMPLE_WARNING = "宽度样本小，单只股票影响大"
 CYCLICAL_WARNING = "盈利周期股提示：盈利见顶时 P/E 可能偏低、盈利见底时 P/E 可能偏高，分位存在失真可能。"
-VALUATION_DISPLAY_ONLY_NOTE = "估值仅展示，单看 P/E 水平没有区分力，不调整上方牛熊结论或动作。"
+VALUATION_DISPLAY_ONLY_NOTE = "估值仅展示，单看 P/E 水平没有区分力，不调整上方牛熊状态。"
 UNVERIFIED_NOTE = "未验证：历史上 P3/P4 样本极少（P3 仅 1 周，P4 为 0 周），该规则尚未经过历史样本检验。"
 WEEK_IN_PROGRESS_NOTE = "本周未走完，不计入两周确认。"
 
@@ -63,10 +64,10 @@ CYCLE_LABELS = {
     "pending": "反弹（牛市待确认）",
     "bear": "熊市",
 }
-DEFAULT_ACTIONS = {
-    "bull": "按原计划",
-    "pending": "按反弹观察，控制仓位，不提前称牛市",
-    "bear": "以防守为主",
+STATE_PHRASES = {
+    "bull": "牛市",
+    "pending": "反弹，牛市待确认",
+    "bear": "熊市",
 }
 DEFAULT_DECISION_LINES = {
     "bull": "熊市确认线",
@@ -122,7 +123,6 @@ class CellRule:
     relation: str  # "一致" | "无信号" | "提示"
     prompt_code: str | None = None
     prompt: str | None = None
-    action: str | None = None
     decision_line: str | None = None
     requires_two_weeks: bool = False
     requires_fresh_p5: bool = False
@@ -138,22 +138,22 @@ CONFLICT_MATRIX: dict[tuple[str, str], CellRule] = {
     ("bull", "P2"): CellRule("无信号"),
     ("bull", "P3"): CellRule("无信号"),
     ("bull", "P4"): CellRule("无信号"),
-    ("bull", "PX"): CellRule("提示", PROMPT_INTERNAL_WEAKNESS, "内部转弱", "暂停加仓", "熊市确认线", requires_two_weeks=True),
-    ("bull", "P0"): CellRule("提示", PROMPT_INTERNAL_WEAKNESS, "内部转弱", "暂停加仓", "熊市确认线", requires_two_weeks=True),
-    ("bull", "P1"): CellRule("提示", PROMPT_INTERNAL_WEAKNESS, "内部转弱", "暂停加仓", "熊市确认线", requires_two_weeks=False),
+    ("bull", "PX"): CellRule("提示", PROMPT_INTERNAL_WEAKNESS, "内部转弱", "熊市确认线", requires_two_weeks=True),
+    ("bull", "P0"): CellRule("提示", PROMPT_INTERNAL_WEAKNESS, "内部转弱", "熊市确认线", requires_two_weeks=True),
+    ("bull", "P1"): CellRule("提示", PROMPT_INTERNAL_WEAKNESS, "内部转弱", "熊市确认线", requires_two_weeks=False),
     # pending (9)
     ("pending", "P5"): CellRule(
-        "一致", PROMPT_BREADTH_SUPPORT, "宽度支持", "仍按待确认处理，不提前称牛市", "转牛线 / 转牛观察日", requires_fresh_p5=True
+        "一致", PROMPT_BREADTH_SUPPORT, "宽度支持", "转牛线 / 转牛观察日", requires_fresh_p5=True
     ),
     ("pending", "P2"): CellRule("无信号"),
     ("pending", "P3"): CellRule("无信号"),
     ("pending", "P4"): CellRule("无信号"),
-    ("pending", "P6"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "不追涨", "作废线、转牛线"),
-    ("pending", "NEUTRAL"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "不追涨", "作废线、转牛线"),
-    ("pending", "PX"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "不追涨", "作废线、转牛线"),
-    ("pending", "P0"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "不追涨", "作废线、转牛线"),
+    ("pending", "P6"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "作废线、转牛线"),
+    ("pending", "NEUTRAL"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "作废线、转牛线"),
+    ("pending", "PX"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "作废线、转牛线"),
+    ("pending", "P0"): CellRule("提示", PROMPT_NO_BREADTH_SUPPORT, "未获宽度支持", "作废线、转牛线"),
     ("pending", "P1"): CellRule(
-        "提示", PROMPT_REAPPEARED_CAPITULATION, "强冲突：再次投降", "停止买入", "作废线",
+        "提示", PROMPT_REAPPEARED_CAPITULATION, "强冲突：再次投降", "作废线",
         requires_p1_reappear=True, requires_two_weeks=False,
     ),
     # bear (9)
@@ -161,18 +161,18 @@ CONFLICT_MATRIX: dict[tuple[str, str], CellRule] = {
     ("bear", "P6"): CellRule("无信号"),
     ("bear", "NEUTRAL"): CellRule("无信号"),
     ("bear", "PX"): CellRule("无信号"),
-    ("bear", "P1"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "停止追空", "牛市确认线"),
-    ("bear", "P2"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "停止追空", "牛市确认线"),
+    ("bear", "P1"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "牛市确认线"),
+    ("bear", "P2"): CellRule("提示", PROMPT_BOTTOM_WATCH, "底部观察区", "牛市确认线"),
     ("bear", "P3"): CellRule(
-        "提示", PROMPT_POSSIBLE_TURN, "可能转折", "停止追空，等价格确认", "牛市确认线",
+        "提示", PROMPT_POSSIBLE_TURN, "可能转折", "牛市确认线",
         requires_two_weeks=True, unverified_sample=True,
     ),
     ("bear", "P4"): CellRule(
-        "提示", PROMPT_POSSIBLE_TURN, "可能转折", "停止追空，等价格确认", "牛市确认线",
+        "提示", PROMPT_POSSIBLE_TURN, "可能转折", "牛市确认线",
         requires_two_weeks=True, unverified_sample=True,
     ),
     ("bear", "P5"): CellRule(
-        "提示", PROMPT_POSSIBLE_TURN, "可能转折", "停止追空，等价格确认", "牛市确认线",
+        "提示", PROMPT_POSSIBLE_TURN, "可能转折", "牛市确认线",
         requires_two_weeks=True, requires_fresh_p5=True,
     ),
 }
@@ -305,7 +305,6 @@ def resolve_raw_cell(
         "relation": rule.relation,
         "prompt_code": rule.prompt_code,
         "prompt": rule.prompt,
-        "action": rule.action,
         "decision_line": rule.decision_line,
         "requires_two_weeks": rule.requires_two_weeks,
         "requires_fresh_p5": rule.requires_fresh_p5,
@@ -321,7 +320,6 @@ def resolve_raw_cell(
                 "relation": "无信号",
                 "prompt_code": None,
                 "prompt": None,
-                "action": None,
                 "decision_line": None,
                 "requires_two_weeks": False,
                 "filtered_reason": "missing_p5_evidence",
@@ -333,7 +331,6 @@ def resolve_raw_cell(
                 "relation": "无信号",
                 "prompt_code": None,
                 "prompt": None,
-                "action": None,
                 "decision_line": None,
                 "requires_two_weeks": False,
                 "filtered_reason": "residual_p5",
@@ -350,7 +347,6 @@ def resolve_raw_cell(
                 "relation": "无信号",
                 "prompt_code": None,
                 "prompt": None,
-                "action": None,
                 "decision_line": None,
                 "requires_two_weeks": False,
                 "filtered_reason": "missing_p1_history",
@@ -362,7 +358,6 @@ def resolve_raw_cell(
                 "relation": "无信号",
                 "prompt_code": None,
                 "prompt": None,
-                "action": None,
                 "decision_line": None,
                 "requires_two_weeks": False,
                 "filtered_reason": "continuing_p1",
@@ -401,7 +396,6 @@ def evaluate_regime(
         "prompt_code": None,
         "raw_prompt": None,
         "prompt": None,
-        "action": DEFAULT_ACTIONS[cycle_state],
         "decision_line": DEFAULT_DECISION_LINES[cycle_state],
         "streak_weeks": 0,
         "requires_two_weeks": False,
@@ -478,14 +472,9 @@ def evaluate_regime(
     if raw["requires_two_weeks"] and streak < 2:
         base["status"] = "watch"
         base["prompt"] = f"{raw['prompt']}（待观察）"
-        base["action"] = (
-            f"暂按原计划观察，尚未升级为「{raw['action']}」"
-            f"（已完成 {streak}/2 个完整周确认）"
-        )
     else:
         base["status"] = "active"
         base["prompt"] = raw["prompt"]
-        base["action"] = raw["action"]
 
     if raw["unverified_sample"]:
         base["unverified"] = True
@@ -707,6 +696,7 @@ def _load_cycle(
         "cycle_label": CYCLE_LABELS[cycle_state],
         "current": current,
         "params": data.get("params", {}),
+        "rally_history": cc.rally_history(data) if cycle_state == "pending" else None,
         "data_date": data_date,
         "source": source_path,
         "freshness": "最新" if fresh else "过期",
@@ -739,13 +729,7 @@ def _inspect_cycle_bull_report(path: Path) -> dict[str, Any] | None:
                     d_match = REASON_DATE_RE.search(cells[1])
                     if d_match:
                         leg_start_in_table = d_match.group(1)
-    odds_text = extract_pending_odds(path)
-    return {
-        "path": path,
-        "data_date": rep_date,
-        "leg_start": leg_start_in_table,
-        "odds_text": odds_text,
-    }
+    return {"path": path, "data_date": rep_date, "leg_start": leg_start_in_table}
 
 
 def _find_cycle_bull_report(
@@ -754,13 +738,11 @@ def _find_cycle_bull_report(
     cycle_date: date,
     leg_start: str,
     explicit_path: Path | None,
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Return a bull report belonging to the current pending leg, or (None, note)."""
+) -> Path | None:
+    """The newest bull report about the current pending leg (linked from the page), if any."""
     leg_start_date = cc.parse_date(leg_start) if leg_start else None
 
     def _matches_leg(info: dict[str, Any]) -> bool:
-        if info["odds_text"] is None:
-            return False
         rep_date = info["data_date"]
         if rep_date is None or rep_date > cycle_date:
             return False
@@ -772,18 +754,12 @@ def _find_cycle_bull_report(
 
     if explicit_path is not None:
         info = _inspect_cycle_bull_report(explicit_path)
-        if info is None:
-            return None, f"无法读取指定的 cycle 牛市报告：{explicit_path}"
-        if not _matches_leg(info):
-            rep_d = info["data_date"].isoformat() if info["data_date"] else "未知日期"
-            return None, f"已忽略非本轮反弹的 cycle 牛市报告 {explicit_path.name}（数据截至 {rep_d}）"
-        return info, None
+        return explicit_path if info is not None and _matches_leg(info) else None
 
     if not monitor_dir.is_dir():
-        return None, None
+        return None
     pattern = re.compile(REPORT_FILE_RE_TEMPLATE.format(prefix="monitor-index-cycle-bull", code=re.escape(code)))
-    candidates: list[tuple[date, date, int, dict[str, Any]]] = []
-    skipped_old: list[tuple[date, str]] = []
+    candidates: list[tuple[date, date, int, Path]] = []
     for path in monitor_dir.iterdir():
         if not path.is_file():
             continue
@@ -793,47 +769,9 @@ def _find_cycle_bull_report(
         file_date = cc.parse_date(match.group(1))
         rev = int(match.group(2)) if match.group(2) else 0
         info = _inspect_cycle_bull_report(path)
-        if info is None or info["odds_text"] is None:
-            continue
-        if _matches_leg(info):
-            candidates.append((info["data_date"], file_date, rev, info))
-        elif info["data_date"] is not None and leg_start_date is not None and info["data_date"] < leg_start_date:
-            skipped_old.append((info["data_date"], path.name))
-
-    if candidates:
-        candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-        return candidates[0][3], None
-    if skipped_old:
-        skipped_old.sort(reverse=True)
-        return None, f"已忽略上一轮反弹的 cycle 牛市报告 {skipped_old[0][1]}（数据截至 {skipped_old[0][0].isoformat()}）"
-    return None, None
-
-
-def extract_pending_odds(bull_report_path: Path | None) -> str | None:
-    """Quote the probability / valuation-cell prose from monitor-index-cycle's bull report."""
-    if bull_report_path is None or not bull_report_path.exists():
-        return None
-    text = bull_report_path.read_text(encoding="utf-8")
-    sections: dict[str, list[str]] = {}
-    current_head = None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            current_head = line[3:].strip()
-            sections[current_head] = []
-        elif current_head is not None:
-            sections[current_head].append(line)
-    target = next(
-        (lines for head, lines in sections.items() if "能否升级为牛市" in head or "当前反弹" in head),
-        None,
-    )
-    if not target:
-        return None
-    kept = [
-        line.strip()
-        for line in target
-        if line.strip() and not line.strip().startswith("|")
-    ]
-    return "\n".join(kept) if kept else None
+        if info is not None and _matches_leg(info):
+            candidates.append((info["data_date"], file_date, rev, path))
+    return max(candidates)[3] if candidates else None
 
 
 def _extract_report_p5_date(text: str) -> date | None:
@@ -1469,10 +1407,9 @@ def build_snapshot(
     cycle_info = _load_cycle(code, cache_root, cycles_json, close_file, as_of, expected_latest)
     cycle_date = cycle_info["data_date"]
 
-    bull_info: dict[str, Any] | None = None
-    pending_odds_note: str | None = None
+    bull_report: Path | None = None
     if cycle_info["cycle_state"] == "pending":
-        bull_info, pending_odds_note = _find_cycle_bull_report(
+        bull_report = _find_cycle_bull_report(
             monitor_dir, code, cycle_date, cycle_info["leg_start"], cycle_bull_report
         )
 
@@ -1528,7 +1465,6 @@ def build_snapshot(
         script_same_conclusion = (
             script_regime["prompt_code"] == regime["prompt_code"]
             and script_regime["prompt"] == regime["prompt"]
-            and script_regime["action"] == regime["action"]
         )
 
     ladder, settle_date = build_price_ladder(cycle_info["current"], val_info)
@@ -1557,11 +1493,8 @@ def build_snapshot(
             "freshness": cycle_info["freshness"],
             "freshness_note": cycle_info["freshness_note"],
             "current": cycle_info["current"],
-            "bull_report": str(bull_info["path"]) if bull_info else None,
-            "pending_odds": bull_info["odds_text"] if bull_info else None,
-            "pending_odds_source": str(bull_info["path"]) if bull_info else None,
-            "pending_odds_date": bull_info["data_date"].isoformat() if (bull_info and bull_info["data_date"]) else None,
-            "pending_odds_note": pending_odds_note,
+            "bull_report": str(bull_report) if bull_report else None,
+            "rally_history": cycle_info["rally_history"],
         },
         "nhnl": {
             "available": nhnl_info["available"],
@@ -1643,11 +1576,21 @@ def _short_prompt_cell(snap: dict[str, Any]) -> str:
     return "无信号，不构成冲突"
 
 
-def _short_action_cell(snap: dict[str, Any]) -> str:
+def state_line(regime: dict[str, Any]) -> str:
+    """Where the index stands in one phrase, e.g. ``反弹，牛市待确认；未获宽度支持``."""
+    phrase = STATE_PHRASES[regime["cycle_state"]]
+    if not regime["conflict_evaluated"]:
+        return f"{phrase}；宽度未评估"
+    if regime["prompt"]:
+        return f"{phrase}；{regime['prompt']}"
+    return f"{phrase}；" + ("宽度与周期一致" if regime["relation"] == "一致" else "宽度无信号")
+
+
+def _short_lines_cell(snap: dict[str, Any]) -> str:
     regime = snap["regime"]
     cur = snap["cycle"]["current"]
     latest = float(cur["latest_close"])
-    parts = [regime["action"]]
+    parts: list[str] = []
     if snap["cycle"]["state"] == "pending":
         v = float(cur["void_line"])
         s = float(cur["settle_line"])
@@ -1694,6 +1637,7 @@ def _render_scope(snap: dict[str, Any]) -> list[str]:
         lines.extend(f"- **范围提示：{w}**" for w in idx["scope_warnings"])
     else:
         lines.append("- 宽基指数，完整适用。")
+    lines.append(f"- {cc.STATE_LINE_NOTE}")
     return lines
 
 
@@ -1721,22 +1665,6 @@ def read_report_inputs(text: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _extract_odds_lead(pending_odds: str | None) -> str | None:
-    """Pull the first bold probability sentence from cycle's pending-odds block, if present."""
-    if not pending_odds:
-        return None
-    for line in pending_odds.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("- "):
-            continue
-        cleaned = stripped.replace("**", "")
-        if "概率" in cleaned or "%" in cleaned or "％" in cleaned:
-            first_sent = cleaned.split("。")[0].strip()
-            if first_sent:
-                return first_sent + "。"
-    return None
-
-
 def default_conclusion_lines(snap: dict[str, Any]) -> list[str]:
     """Deterministic fallback for ``## 核心结论`` (intended to be refined by the agent in Step 3)."""
     idx, cyc, nhnl, val, reg = snap["index"], snap["cycle"], snap["nhnl"], snap["valuation"], snap["regime"]
@@ -1748,26 +1676,24 @@ def default_conclusion_lines(snap: dict[str, Any]) -> list[str]:
 
     if state == "pending":
         days = (cc.parse_date(data_date) - cc.parse_date(str(cur["start_date"]))).days
-        odds_lead = _extract_odds_lead(cyc.get("pending_odds"))
-        odds_tail = f"按周期历史统计，{odds_lead}" if odds_lead else "能否升级为新牛市仍待价格与时间确认。"
         lead = (
             f"**对 {code}（截至 {data_date}）而言，目前处于「反弹（牛市待确认）」第 {days} 天**——"
-            f"已走出纯熊市寻底、进入见底后的反弹检验期。{odds_tail}"
+            f"收盘价已从熊市低点涨满 20%，尚未升级为牛市。{cc.rally_history_text(cyc.get('rally_history'))}"
         )
         void_line = float(cur["void_line"])
         settle_line = float(cur["settle_line"])
         void_pct = _format_pct((void_line / latest_close - 1.0) * 100.0)
         settle_pct = _format_pct((settle_line / latest_close - 1.0) * 100.0)
         bullets = [
-            f"**坐实条件**：收盘突破转牛线 **{settle_line:,.2f}**（{settle_pct}），或过转牛观察日 `{cur['settle_date']}` 后再创新高。",
-            f"**证伪条件**：收盘跌破作废线 **{void_line:,.2f}**（{void_pct}）即判反弹作废、熊市延续。",
+            f"**升级条件**：收盘突破转牛线 **{settle_line:,.2f}**（{settle_pct}），或过转牛观察日 `{cur['settle_date']}` 后再创新高。",
+            f"**作废条件**：收盘跌破作废线 **{void_line:,.2f}**（{void_pct}）即判反弹作废、熊市延续。",
         ]
     elif state == "bull":
         rev_line = float(cur["reverse_line"])
         rev_pct = _format_pct((rev_line / latest_close - 1.0) * 100.0)
         lead = (
             f"**对 {code}（截至 {data_date}）而言，当前处于已确认的「牛市」周期**——"
-            f"按周期{DEFAULT_ACTIONS['bull']}，守住熊市确认线 {rev_line:,.2f}（{rev_pct}）前维持牛市定性。"
+            f"收盘未跌破熊市确认线 {rev_line:,.2f}（{rev_pct}），规则状态不变。"
         )
         bullets = [
             f"**转熊裁决线**：收盘跌破熊市确认线 **{rev_line:,.2f}**（{rev_pct}）才确认转熊。",
@@ -1777,24 +1703,24 @@ def default_conclusion_lines(snap: dict[str, Any]) -> list[str]:
         rev_pct = _format_pct((rev_line / latest_close - 1.0) * 100.0)
         lead = (
             f"**对 {code}（截至 {data_date}）而言，当前仍处于「熊市」周期**——"
-            f"按周期{DEFAULT_ACTIONS['bear']}，在突破牛市确认线 {rev_line:,.2f}（{rev_pct}）前不提前宣称见底反转。"
+            f"收盘未突破牛市确认线 {rev_line:,.2f}（{rev_pct}），规则状态不变。"
         )
         bullets = [
-            f"**转强观察线**：收盘涨破牛市确认线 **{rev_line:,.2f}**（{rev_pct}）才进入反弹待确认阶段。",
+            f"**转入反弹观察的条件**：收盘涨破牛市确认线 **{rev_line:,.2f}**（{rev_pct}）才进入反弹待确认阶段。",
         ]
 
     if reg["conflict_evaluated"] and reg["prompt"]:
         bullets.append(
             f"**宽度辅助参考**：当前为 {SHORT_STATE_NAMES.get(nhnl['reviewed_state'], nhnl['reviewed_state'])}，"
-            f"提示「{reg['prompt']}」（参考动作：{reg['action']}）。"
+            f"提示「{reg['prompt']}」。"
         )
     elif state == "bull" and reg.get("safety_note"):
-        bullets.append(f"**风控提醒**：{reg['safety_note']}。")
+        bullets.append(f"**宽度说明**：{reg['safety_note']}。")
 
     if val["available"] and val.get("percentile") is not None:
         bullets.append(
             f"**估值水位（仅展示）**：TTM P/E {val['latest_pe']:.1f}x，处于 {val['window_label']} {val['percentile']:.1f}% 分位"
-            + ("（盈利周期股需防盈利拐头导致分位失真）。" if val.get("cyclical_earnings") else "。")
+            + ("（盈利周期股的盈利拐头会让分位失真）。" if val.get("cyclical_earnings") else "。")
         )
 
     return [lead, "", *(f"- {b}" for b in bullets)]
@@ -1885,7 +1811,7 @@ def plain_summary_items(snap: dict[str, Any]) -> list[str]:
         cyc_line = (
             f"**周期：{reg['cycle_label']}。** "
             f"最新收盘 {latest_close:,.2f}（{cyc['data_date']}），"
-            f"守住熊市确认线 {rev_line:,.2f}（{rev_pct}）前维持牛市定性。"
+            f"未跌破熊市确认线 {rev_line:,.2f}（{rev_pct}），规则状态为牛市。"
         )
     else:
         rev_line = float(cur["reverse_line"])
@@ -1893,7 +1819,7 @@ def plain_summary_items(snap: dict[str, Any]) -> list[str]:
         cyc_line = (
             f"**周期：{reg['cycle_label']}。** "
             f"最新收盘 {latest_close:,.2f}（{cyc['data_date']}），"
-            f"站上牛市确认线 {rev_line:,.2f}（{rev_pct}）前仍按熊市防守。"
+            f"未突破牛市确认线 {rev_line:,.2f}（{rev_pct}），规则状态为熊市。"
         )
 
     # 2. Breadth in plain language
@@ -1912,7 +1838,7 @@ def plain_summary_items(snap: dict[str, Any]) -> list[str]:
             b_summary = f"{plain_meaning}。"
     breadth_line = f"**宽度：{p_head}。** {b_summary}"
 
-    # 3. Action & concrete decision levels
+    # 3. Combined state & the closes that would change it
     if state == "pending":
         v = float(cur["void_line"])
         s = float(cur["settle_line"])
@@ -1930,7 +1856,7 @@ def plain_summary_items(snap: dict[str, Any]) -> list[str]:
         level_detail += "没有预警不等于安全。"
     if reg.get("week_in_progress_note"):
         level_detail += "本周尚未收盘，暂不计入两周确认。"
-    action_line = f"**动作：{reg['action']}。** {level_detail}"
+    combined_line = f"**当前状态：{state_line(reg)}。** {level_detail}"
 
     # 4. Valuation in plain language
     if val["available"]:
@@ -1939,12 +1865,12 @@ def plain_summary_items(snap: dict[str, Any]) -> list[str]:
             val_head = f"**估值：P/E {val['latest_pe']:.1f} 倍，处于{val['window_label']} {val['percentile']:.1f}% 分位（{band}）。**"
         else:
             val_head = f"**估值：P/E {val['latest_pe']:.1f} 倍（样本不足，暂不给分位）。**"
-        cyc_hint = "周期行业需防盈利下滑把 P/E 被动推高。" if val.get("cyclical_earnings") else ""
-        val_line = f"{val_head} 仅作贵贱参考，不改变上方操作。{cyc_hint}"
+        cyc_hint = "周期行业盈利下滑时，P/E 会被动升高。" if val.get("cyclical_earnings") else ""
+        val_line = f"{val_head} 仅展示历史分位，不改变上方状态。{cyc_hint}"
     else:
-        val_line = "**估值：暂无数据。** 估值仅作参考，不影响上方结论或操作。"
+        val_line = "**估值：暂无数据。** 估值仅展示，不改变上方状态。"
 
-    return [cyc_line, breadth_line, action_line, val_line]
+    return [cyc_line, breadth_line, combined_line, val_line]
 
 
 def _render_plain_summary(snap: dict[str, Any]) -> list[str]:
@@ -1955,12 +1881,9 @@ def _render_plain_summary(snap: dict[str, Any]) -> list[str]:
 def _render_stage_card(snap: dict[str, Any]) -> list[str]:
     cyc, reg = snap["cycle"], snap["regime"]
     if cyc["state"] == "pending":
-        if cyc["pending_odds"]:
-            odds_cell = f"见下方引用（`{Path(cyc['pending_odds_source']).name}`，数据截至 {cyc['pending_odds_date']}；宽度不修正）"
-        else:
-            odds_cell = f"待补充（{cyc['pending_odds_note'] or '未找到本轮对应的 cycle 牛市报告结局概率段落'}）"
+        history_cell = cc.rally_history_text(cyc.get("rally_history")).removeprefix("历史同类情形").lstrip("：")
     else:
-        odds_cell = "—（仅待确认阶段显示）"
+        history_cell = "—（仅待确认阶段显示）"
 
     if not reg["conflict_evaluated"]:
         prompt_cell = "未判冲突"
@@ -1979,21 +1902,26 @@ def _render_stage_card(snap: dict[str, Any]) -> list[str]:
         "|---|---|",
         f"| cycle 状态（定牛熊） | {reg['cycle_label']} |",
         f"| 拐点提示 | {prompt_cell} |",
-        f"| 动作 | {reg['action']} |",
+        f"| 当前状态 | {state_line(reg)} |",
         f"| 裁决线 | {reg['decision_line']} |",
-        f"| 反弹结局概率（仅待确认） | {odds_cell} |",
+        f"| 历史同类情形（仅待确认） | {history_cell} |",
     ]
     if reg.get("safety_note"):
         lines += ["", f"> {reg['safety_note']}"]
     if reg.get("week_in_progress_note"):
         lines += ["", f"> 进行中周提示：{reg['week_in_progress_note']}"]
-    if cyc["state"] == "pending" and cyc["pending_odds"]:
-        lines += [
-            "",
-            f"**cycle 报告原始结局概率与估值格（来源：`{cyc['pending_odds_source']}`，数据截至 {cyc['pending_odds_date']}，未受宽度修正）：**",
-            "",
-        ]
-        lines.extend(f"> {ln}" for ln in cyc["pending_odds"].splitlines())
+    return lines
+
+
+def _render_rally_history(snap: dict[str, Any]) -> list[str]:
+    """Counts of earlier 20% rallies with the full case list behind them (pending state only)."""
+    if snap["cycle"]["state"] != "pending":
+        return []
+    history = snap["cycle"].get("rally_history")
+    lines = ["", "## 历史同类情形", "", f"**{cc.rally_history_text(history)}**", ""]
+    lines += [f"- {note}" for note in cc.rally_history_notes(history)]
+    if table := cc.rally_history_table(history):
+        lines += ["", *table]
     return lines
 
 
@@ -2072,7 +2000,7 @@ def conflict_items(snap: dict[str, Any]) -> list[str]:
         lines.append(f"过滤说明：{reg['filter_note']}")
     if reg["prompt"]:
         streak_note = f"（已完成连续 {reg['streak_weeks']} 个完整周确认）" if reg["requires_two_weeks"] else "（当周生效）"
-        lines.append(f"提示与动作：**{reg['prompt']}**{streak_note} → **{reg['action']}**；裁决线：**{reg['decision_line']}**。")
+        lines.append(f"提示：**{reg['prompt']}**{streak_note}；裁决线：**{reg['decision_line']}**。")
     if reg["unverified_note"]:
         lines.append(f"样本提醒：{reg['unverified_note']}")
     if reg["week_in_progress_note"]:
@@ -2145,7 +2073,7 @@ def _render_comparisons(snap: dict[str, Any], comparisons: list[dict[str, Any]] 
         "",
         "## 多指数对照",
         "",
-        "| 指数 | cycle | 宽度 | 拐点提示 | 动作与裁决线 |",
+        "| 指数 | cycle | 宽度 | 拐点提示 | 裁决线 |",
         "|---|---|---|---|---|",
     ]
     for item in [snap, *comparisons]:
@@ -2155,7 +2083,7 @@ def _render_comparisons(snap: dict[str, Any], comparisons: list[dict[str, Any]] 
             name = f"{name}（{i_idx['scope_note'].split('，')[0]}）"
         lines.append(
             f"| {name} | {short_cycle_cell(item)} | {_short_breadth_cell(item['nhnl'])} "
-            f"| {_short_prompt_cell(item)} | {_short_action_cell(item)} |"
+            f"| {_short_prompt_cell(item)} | {_short_lines_cell(item)} |"
         )
     return lines
 
@@ -2166,6 +2094,7 @@ def render_markdown(snap: dict[str, Any], comparisons: list[dict[str, Any]] | No
     lines.extend(_render_conclusion(snap))
     lines.extend(_render_plain_summary(snap))
     lines.extend(_render_stage_card(snap))
+    lines.extend(_render_rally_history(snap))
     lines.extend(_render_reading_card(snap))
     lines.extend(_render_conflict_section(snap))
     lines.extend(_render_price_ladder(snap))
@@ -2272,6 +2201,7 @@ def run(argv: list[str] | None = None) -> tuple[str, Path | None]:
         rendered = json.dumps(payload, ensure_ascii=False, indent=2)
     else:
         rendered = render_markdown(snap, comparisons)
+    require_clean(rendered, f"{snap['index']['code']} 周期判断")
 
     out_path: Path | None = None
     if args.output or args.write:

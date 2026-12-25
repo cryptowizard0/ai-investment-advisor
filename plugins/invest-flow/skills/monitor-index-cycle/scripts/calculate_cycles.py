@@ -9,11 +9,15 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 
 DATE_FORMATS = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y")
 DEFAULT_GUARD_DAYS = 180
+# Below this many finished cases the report says 样本不足 instead of showing counts.
+MIN_RALLY_CASES = 10
+STATE_LINE_NOTE = "作废线、转牛线、牛市确认线和熊市确认线（转熊裁决线）是固定规则算出的状态分界，不是买卖点。"
+RALLY_OUTCOMES = {"upgraded": "升级为牛市", "voided": "作废", "reversed": "未确认升级即转入新熊市"}
 
 
 @dataclass(frozen=True)
@@ -203,6 +207,80 @@ class CycleResult:
             "voided_rallies": [rally.to_dict() for rally in self.voided],
             "current": self.current.to_dict() if self.current else None,
         }
+
+
+def rally_history(data: dict[str, Any]) -> dict[str, Any] | None:
+    """How every earlier 20% rally off a bear low ended, from ``CycleResult.to_dict()``.
+
+    One case per rally that triggered the observation period; a rally still pending is left
+    out because it has no outcome yet. ``upgraded`` is the exact complement of the pending
+    test in :func:`detect`: the rally's peak reached the prior bear's starting close, or came
+    at least ``guard_days`` after the low. None when voiding is off, since nothing is pending then.
+    """
+    guard_days = int((data.get("params") or {}).get("guard_days", DEFAULT_GUARD_DAYS))
+    current, cycles = data.get("current"), data.get("cycles")
+    if not guard_days or not current or not cycles:
+        return None
+    cases = [
+        {"start_date": r["start_date"], "trigger_date": r["confirmed_date"], "peak_date": r["peak_date"],
+         "return_pct": r["return_pct"], "outcome": "voided", "void_date": r["void_date"]}
+        for r in data.get("voided_rallies") or []
+    ]
+    for bear, bull in zip(cycles, cycles[1:]):
+        if bull["kind"] != "bull" or (bull["status"] == "ongoing" and current["stage"] == "pending"):
+            continue
+        upgraded = bull["end_close"] >= bear["start_close"] or bull["duration_days"] >= guard_days
+        cases.append({
+            "start_date": bull["start_date"], "trigger_date": bear["confirmed_date"], "peak_date": bull["end_date"],
+            "return_pct": bull["return_pct"], "outcome": "upgraded" if upgraded else "reversed", "void_date": None,
+        })
+    cases.sort(key=lambda case: case["start_date"])
+    counts = {key: sum(case["outcome"] == key for case in cases) for key in RALLY_OUTCOMES}
+    return {
+        "sufficient": len(cases) >= MIN_RALLY_CASES,
+        "min_cases": MIN_RALLY_CASES,
+        "sample_start": cycles[0]["start_date"],
+        "sample_end": current["latest_date"],
+        "total": len(cases),
+        **counts,
+        "cases": cases,
+    }
+
+
+def rally_history_text(history: dict[str, Any] | None) -> str:
+    """The one sentence reports may quote: raw counts, or 样本不足 without any."""
+    if not history or not history["sufficient"]:
+        return "历史同类情形：样本不足。"
+    ends = f"其中 {history['upgraded']} 次后来升级为牛市，{history['voided']} 次作废"
+    if history["reversed"]:
+        ends += f"，{history['reversed']} 次未确认升级就转入新熊市"
+    return f"历史同类情形共 {history['total']} 次，{ends}。"
+
+
+def rally_history_notes(history: dict[str, Any] | None) -> list[str]:
+    """Definition, sample range and limits that must accompany the counts."""
+    if not history:
+        return ["没有启用失败反弹作废规则，或缺少周期数据，无法统计。"]
+    notes = [
+        "同类情形：同一指数从熊市低点按收盘价涨满 20%、触发反弹观察的每一次，不含还没有结局的本轮。",
+        f"样本范围：{history['sample_start']} 至 {history['sample_end']}。",
+    ]
+    if not history["sufficient"]:
+        return [*notes, f"局限：有结局的情形少于 {history['min_cases']} 次，不列次数。"]
+    return [*notes, "局限：只按“涨满 20%”归类，没有区分跌幅、速度和估值；同一轮熊市里的多次反弹分别计入，"
+                    "彼此不独立；历史次数不代表本轮的结果。"]
+
+
+def rally_history_table(history: dict[str, Any] | None) -> list[str]:
+    """Markdown rows of every case, so the counts can be checked by hand."""
+    if not history or not history["sufficient"]:
+        return []
+    return [
+        "| 起涨日 | 涨满 20% 日 | 最高收盘日 | 最大涨幅 | 结局 | 作废日 |",
+        "|:--:|:--:|:--:|--:|:--|:--:|",
+        *(f"| {c['start_date']} | {c['trigger_date'] or '—'} | {c['peak_date']} | {c['return_pct']:+.2f}% | "
+          f"{RALLY_OUTCOMES[c['outcome']]} | {c['void_date'] or '—'} |" for c in history["cases"]),
+    ]
 
 
 @dataclass
@@ -425,6 +503,12 @@ def render_markdown(result: CycleResult) -> str:
                 f"- 牛市确认线 {current.reverse_line:,.2f}"
                 f"（距最新 {(current.reverse_line / latest.close - 1) * 100:+.2f}%）",
             ]
+        lines.append(f"- {STATE_LINE_NOTE}")
+        if current.stage == "pending":
+            history = rally_history(result.to_dict())
+            lines += ["", rally_history_text(history), "", *(f"- {n}" for n in rally_history_notes(history))]
+            if table := rally_history_table(history):
+                lines += ["", *table]
     return "\n".join(lines)
 
 
